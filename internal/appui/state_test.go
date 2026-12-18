@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,5 +59,41 @@ func TestSnapshotPanelURLDefault(t *testing.T) {
 	}
 	if got := svc.Snapshot().PanelURL; got != "https://panel.example.com" {
 		t.Fatalf("saved address must win in the snapshot too, got %q", got)
+	}
+}
+
+// The desktop frontend reads camelCase keys (same shape as its
+// design mock). Guard the contract: if a Snapshot field loses its
+// tag, encoding/json falls back to PascalCase and the app renders
+// that field as missing — this exact regression once made an
+// enrolled client show 未登录 and a dash for its panel address.
+func TestSnapshotJSONContract(t *testing.T) {
+	snap := Snapshot{
+		Enrolled: true, Username: "cui", DeviceName: "home-pc",
+		PanelURL: "https://sub.example.com", ProxyMode: "tun", ProxySet: true,
+		Mesh: []store.MeshStatus{{InboundID: "ib1", Tag: "Tokyo", Up: true, Peers: 2, HubRTTMillis: 47, LastHandshakeAt: 123}},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"enrolled", "username", "deviceName", "panelURL", "suspended", "proxyMode", "proxySet", "ovpn", "preferred", "mesh"} {
+		if _, ok := v[k]; !ok {
+			t.Errorf("snapshot JSON missing key %q (got %s)", k, raw)
+		}
+	}
+	mesh, _ := v["mesh"].([]any)
+	if len(mesh) != 1 {
+		t.Fatalf("mesh = %v", v["mesh"])
+	}
+	item, _ := mesh[0].(map[string]any)
+	for _, k := range []string{"inboundId", "tag", "up", "peers", "directPeers", "hubRTTMillis", "lastHandshakeAt"} {
+		if _, ok := item[k]; !ok {
+			t.Errorf("mesh item missing key %q (got %v)", k, item)
+		}
 	}
 }

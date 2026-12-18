@@ -15,18 +15,23 @@ import (
 )
 
 // Snapshot is everything the dashboard renders, gathered from
-// the same state files the daemon and console read.
+// the same state files the daemon and console read. The JSON
+// tags are the frontend contract (camelCase, matching the mock
+// the UI was designed against): without them encoding/json emits
+// PascalCase keys and every field reads as undefined in the app —
+// the account card showed 未登录 and the settings page showed a
+// dash for the panel address even on a healthy, enrolled client.
 type Snapshot struct {
-	Enrolled   bool
-	Username   string
-	DeviceName string
-	PanelURL   string
-	Suspended  bool
-	ProxyMode  string
-	ProxySet   bool
-	OVPN       bool
-	Preferred  string
-	Mesh       []store.MeshStatus
+	Enrolled   bool               `json:"enrolled"`
+	Username   string             `json:"username"`
+	DeviceName string             `json:"deviceName"`
+	PanelURL   string             `json:"panelURL"`
+	Suspended  bool               `json:"suspended"`
+	ProxyMode  string             `json:"proxyMode"`
+	ProxySet   bool               `json:"proxySet"`
+	OVPN       bool               `json:"ovpn"`
+	Preferred  string             `json:"preferred"`
+	Mesh       []store.MeshStatus `json:"mesh"`
 
 	// EnrollStatus is filled in by Service (last login attempt).
 	EnrollStatus string `json:"enrollStatus,omitempty"`
