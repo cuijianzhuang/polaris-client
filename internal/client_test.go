@@ -45,6 +45,26 @@ func (f *fakePanel) handler() http.Handler {
 			h(w, r)
 		}
 	}
+	mux.HandleFunc("/api/v1/wg-client/auth-exchange", func(w http.ResponseWriter, r *http.Request) {
+		var req panel.RegisterRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Code != "AUTH1" {
+			http.Error(w, `{"error":"invalid or expired code"}`, http.StatusBadRequest)
+			return
+		}
+		fp, _ := identity.Fingerprint(req.PublicKey)
+		_ = json.NewEncoder(w).Encode(panel.RegisterResponse{
+			DeviceToken: "tok-123", UserID: "u1", Username: "cui",
+			DeviceID: "dev1", PublicKey: req.PublicKey, Fingerprint: fp,
+		})
+	})
+	mux.HandleFunc("/api/v1/wg-client/subscription", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok-123" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"outbounds":[{"type":"direct","tag":"direct"}]}`))
+	})
 	hub := panel.Hub{ServerPublicKey: mustKey(), Host: "203.0.113.7", Port: 51820, Pool: "10.12.0.0/24", MTU: 1280, ClientToClient: true}
 	self := panel.Self{Address: "10.12.0.2", PublicKey: mustKey(), DeviceName: "pc"}
 	mux.HandleFunc("/api/v1/wg-client/inbounds", auth(func(w http.ResponseWriter, r *http.Request) {

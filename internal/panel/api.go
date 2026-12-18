@@ -183,6 +183,48 @@ func (c *Client) Register(ctx context.Context, r RegisterRequest) (*RegisterResp
 	return &out, nil
 }
 
+// AuthExchange exchanges a browser-authorization code (design
+// remote-desktop §4) for a device token. Same request/response
+// shapes and enrollment pipeline as Register.
+func (c *Client) AuthExchange(ctx context.Context, r RegisterRequest) (*RegisterResponse, error) {
+	var out RegisterResponse
+	if err := c.do(ctx, http.MethodPost, "/wg-client/auth-exchange", r, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Subscription fetches this device's sing-box subscription config
+// using the device token (panel #724). Error bodies carry machine
+// codes (no_subscription / no_nodes); a revoked device surfaces as
+// ErrRevoked via the shared status handling only when the body says
+// device_revoked — the panel answers 403 with that code in JSON.
+func (c *Client) Subscription(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/wg-client/subscription", nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode == http.StatusForbidden && strings.Contains(string(raw), "device_revoked") {
+		return nil, ErrRevoked
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("panel subscription: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	return raw, nil
+}
+
 // Inbounds lists the mesh inbounds this device may join.
 func (c *Client) Inbounds(ctx context.Context) (*InboundsResponse, error) {
 	var out InboundsResponse
