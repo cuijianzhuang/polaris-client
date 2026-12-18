@@ -30,3 +30,18 @@ func TestLoadSnapshotAndPending(t *testing.T) {
 		t.Fatalf("pending = %v", pend)
 	}
 }
+
+func TestServicePanelURLDefault(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService(dir, "test")
+	svc.DefaultPanelURL = "https://sub.example.com"
+	if got := svc.PanelURL(); got != "https://sub.example.com" {
+		t.Fatalf("fresh install should prefill the stamped default, got %q", got)
+	}
+	if err := svc.SavePanelURL("https://panel.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.PanelURL(); got != "https://panel.example.com" {
+		t.Fatalf("saved address must win over the stamped default, got %q", got)
+	}
+}

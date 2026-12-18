@@ -72,7 +72,7 @@ jobs:
           path: dist/*
 
   linux-packages:
-    needs: publish
+    needs: [publish, desktop-linux]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     strategy:
@@ -86,6 +86,11 @@ jobs:
         with:
           name: pkg-linux-${{ matrix.goarch }}
           path: art
+      - uses: actions/download-artifact@v4
+        if: matrix.goarch == 'amd64'
+        with:
+          name: app-linux-amd64
+          path: appart
       - name: stage and build deb/rpm
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,15 +100,21 @@ jobs:
           tar -xzf art/*.tar.gz -C /tmp/pkgx
           cp /tmp/pkgx/*/polaris-client stage/
           cp /tmp/pkgx/*/README.md stage/
+          cfg="packaging/nfpm.yaml"
+          if [ "${{ matrix.goarch }}" = "amd64" ]; then
+            cp appart/polaris-app stage/
+            cp packaging/polaris-client.desktop stage/
+            cfg="packaging/nfpm-app.yaml"
+          fi
           curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_x86_64.tar.gz
           tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
           export VERSION="${ver}" ARCH="${{ matrix.goarch }}"
-          /tmp/nfpm package --config packaging/nfpm.yaml --packager deb --target "polaris-client_${ver}_${{ matrix.goarch }}.deb"
-          /tmp/nfpm package --config packaging/nfpm.yaml --packager rpm --target "polaris-client-${ver}-1.${{ matrix.goarch }}.rpm"
+          /tmp/nfpm package --config "${cfg}" --packager deb --target "polaris-client_${ver}_${{ matrix.goarch }}.deb"
+          /tmp/nfpm package --config "${cfg}" --packager rpm --target "polaris-client-${ver}-1.${{ matrix.goarch }}.rpm"
           gh release upload "${GITHUB_REF_NAME}" polaris-client_*.deb polaris-client-*.rpm --repo "${GITHUB_REPOSITORY}" --clobber
 
   macos-pkg:
-    needs: publish
+    needs: [publish, desktop-macos]
     runs-on: macos-latest
     if: startsWith(github.ref, 'refs/tags/v')
     strategy:
@@ -116,6 +127,10 @@ jobs:
         with:
           name: pkg-darwin-${{ matrix.goarch }}
           path: art
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-darwin-${{ matrix.goarch }}
+          path: appart
       - name: build .pkg
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,6 +140,8 @@ jobs:
           tar -xzf art/*.tar.gz -C /tmp/pkgx
           cp /tmp/pkgx/*/polaris-client root/usr/local/bin/
           chmod 755 root/usr/local/bin/polaris-client
+          mkdir -p root/Applications
+          tar -xzf appart/*.tar.gz -C root/Applications
           pkgbuild --root root --identifier com.cuijianzhuang.polaris-client \
             --version "${ver}" --install-location / \
             "polaris-client-${ver}-macos-${{ matrix.goarch }}.pkg"
@@ -158,7 +175,7 @@ jobs:
           # The desktop app ships inside the installer too: without
           # it a Windows install only had the CLI and the web console.
           $env:CGO_ENABLED = "0"
-          go build -trimpath -ldflags "-s -w -X main.version=$ver" -o packaging/stage/polaris-app.exe ./cmd/polaris-app
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o packaging/stage/polaris-app.exe ./cmd/polaris-app
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
           if (-not $iscc) { choco install innosetup -y --no-progress }
           ISCC.exe /DAppVersion=$ver packaging/polaris-client.iss
@@ -177,7 +194,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${env:GITHUB_REF_NAME}" }
-          go build -trimpath -ldflags "-s -w -X main.version=$ver" -o polaris-app.exe ./cmd/polaris-app
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o polaris-app.exe ./cmd/polaris-app
           Compress-Archive polaris-app.exe "polaris-app-$ver-windows-amd64.zip"
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -206,7 +223,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
           mkdir -p "PolarisClient.app/Contents/MacOS"
-          GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "PolarisClient.app/Contents/MacOS/polaris-app" ./cmd/polaris-app
+          GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w -X main.version=${ver} -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o "PolarisClient.app/Contents/MacOS/polaris-app" ./cmd/polaris-app
           cat > "PolarisClient.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -220,6 +237,11 @@ jobs:
           </dict></plist>
           PLIST
           tar -czf "polaris-app-${ver}-macos-${{ matrix.arch }}.tar.gz" PolarisClient.app
+      - name: share .app with the pkg job
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-darwin-${{ matrix.arch }}
+          path: polaris-app-*-macos-${{ matrix.arch }}.tar.gz
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -239,8 +261,13 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y libwebkitgtk-6.0-dev libgtk-4-dev
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
-          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o polaris-app ./cmd/polaris-app
+          go build -trimpath -ldflags "-s -w -X main.version=${ver} -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o polaris-app ./cmd/polaris-app
           tar -czf "polaris-app-${ver}-linux-amd64.tar.gz" polaris-app
+      - name: share app binary with the package job
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-linux-amd64
+          path: polaris-app
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

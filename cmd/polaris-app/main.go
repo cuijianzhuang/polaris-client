@@ -27,12 +27,19 @@ var assets embed.FS
 
 var version = "dev"
 
+// defaultPanelURL is stamped at release time from the GitHub
+// repository variable POLARIS_DEFAULT_PANEL_URL (ldflags
+// -X main.defaultPanelURL), mirroring the CLI: it is the address
+// the account page prefills before the user saves their own.
+var defaultPanelURL string
+
 func main() {
 	dir, err := store.DefaultDir(os.Getenv("POLARIS_CLIENT_DIR"))
 	if err != nil {
 		log.Fatal(err)
 	}
 	svc := appui.NewService(dir, version)
+	svc.DefaultPanelURL = defaultPanelURL
 	settings := appui.LoadSettings(dir)
 
 	var app *application.App

@@ -23,6 +23,11 @@ import (
 type Service struct {
 	Dir     string
 	Version string
+	// DefaultPanelURL is the panel address stamped into release
+	// builds (main.defaultPanelURL); it prefills the account page
+	// when the user has not saved an address yet. A saved address
+	// always wins (see PanelURL).
+	DefaultPanelURL string
 
 	mu       sync.Mutex
 	enroll   string // last enrollment status line
@@ -64,7 +69,7 @@ func (s *Service) SetPreferredInbound(id string) error {
 
 func (s *Service) PanelURL() string {
 	st, _ := store.Load(s.Dir)
-	return store.ResolvePanelURL("", st.PanelURL, "")
+	return store.ResolvePanelURL("", st.PanelURL, s.DefaultPanelURL)
 }
 
 func (s *Service) SavePanelURL(v string) error {
