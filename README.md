@@ -100,15 +100,19 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   全套：面板同意流（confirm 经 CLI 决策文件、凭据档面板校验后
   自动接受）；同意后主控直连被控隧道地址做 ECDH+HMAC 握手
   （双方 WG 身份密钥），WebRTC（pion）只走隧道地址 host 候选、
-  无 STUN/TURN；输入/剪贴板走数据通道。**真抓屏与真注入已接**
-  （Windows 被控端）：抓屏走 ffmpeg 桌面捕获（gdigrab，编码
-  优先 NVENC/QSV/AMF 硬编、回退 libx264，上限 1080p30），被控机
-  需装 ffmpeg 或把 ffmpeg.exe 放进客户端 `bin/`；注入走
-  SendInput（鼠标绝对坐标、按键与组合键、剪贴板设值，`key`
-  事件按完整敲击执行）；主控 CLI 另有 `click <x> <y> [按钮]`
-  命令。非 Windows 被控端仍为占位视频源 + 日志注入；主控侧
-  画面渲染（桌面应用内看被控屏幕）未做，文件传输只有面板侧
-  方法与事件透出、无交互 UX。
+  无 STUN/TURN；输入/剪贴板走数据通道。**真抓屏与真注入已接**（Windows 与
+  macOS 被控端）：抓屏走 ffmpeg 桌面捕获（Windows gdigrab /
+  macOS avfoundation 自动探屏幕序号，编码优先 NVENC/QSV/AMF/
+  VideoToolbox 硬编、回退 libx264，上限 1080p30），被控机需装
+  ffmpeg 或把 ffmpeg 放进客户端 `bin/`；注入在 Windows 走
+  SendInput、macOS 走 CGEvent（purego 直调，无 cgo），含鼠标
+  绝对坐标、按键与组合键、剪贴板设值（`key` 事件按完整敲击
+  执行）；主控 CLI 另有 `click <x> <y> [按钮]` 命令。macOS
+  被控端需在系统设置里给运行 daemon 的程序授予「屏幕录制」
+  与「辅助功能」权限，否则抓屏报错、注入被系统静默丢弃。
+  Linux 被控端有 x11grab 抓屏、注入仍为日志；主控侧画面渲染
+  （桌面应用内看被控屏幕）未做，文件传输只有面板侧方法与
+  事件透出、无交互 UX。
 - **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
   （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
   的三个后续 job 构建上传。

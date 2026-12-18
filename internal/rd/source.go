@@ -22,12 +22,12 @@ type VideoSource interface {
 // nil when the platform has none yet (the host then falls back
 // to the placeholder source). Capture is ffmpeg-backed, like the
 // other external binaries the client supervises: Windows uses
-// gdigrab, Linux x11grab. macOS avfoundation needs a per-machine
-// device index and a screen-recording grant, so it stays
-// unimplemented rather than silently wrong.
+// gdigrab, Linux x11grab, macOS avfoundation with the screen
+// device index probed per machine (capture needs the user's
+// Screen Recording grant, without which ffmpeg fails loudly).
 func NewScreenSource(dir string, logf func(format string, args ...any)) VideoSource {
 	switch runtime.GOOS {
-	case "windows", "linux":
+	case "windows", "linux", "darwin":
 		return &FFmpegSource{Dir: dir, Logf: logf}
 	}
 	if logf != nil {
@@ -57,7 +57,7 @@ func FindFFmpeg(dir string) (string, error) {
 // offers: hardware first (design: hard-encode preferred), then
 // libx264. encoders is the output of `ffmpeg -encoders`.
 func pickEncoder(encoders string) string {
-	for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_amf", "libx264"} {
+	for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox", "libx264"} {
 		if strings.Contains(encoders, " "+enc+" ") || strings.Contains(encoders, " "+enc+"\n") {
 			return enc
 		}
@@ -78,7 +78,9 @@ func encoderArgs(enc string) []string {
 	}
 }
 
-func captureArgs() ([]string, error) {
+// inputArgs builds the capture input for this OS. macOS must
+// probe which avfoundation index is the screen.
+func (s *FFmpegSource) inputArgs(ctx context.Context, bin string) ([]string, error) {
 	switch runtime.GOOS {
 	case "windows":
 		return []string{"-f", "gdigrab", "-framerate", "30", "-i", "desktop"}, nil
@@ -88,8 +90,37 @@ func captureArgs() ([]string, error) {
 			disp = ":0"
 		}
 		return []string{"-f", "x11grab", "-framerate", "30", "-i", disp}, nil
+	case "darwin":
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, _ := exec.CommandContext(pctx, bin, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "").CombinedOutput()
+		cancel()
+		idx, err := parseAVFoundationScreen(string(out))
+		if err != nil {
+			return nil, err
+		}
+		return []string{"-f", "avfoundation", "-framerate", "30", "-capture_cursor", "1", "-i", fmt.Sprintf("%d:none", idx)}, nil
 	}
 	return nil, fmt.Errorf("no screen capture on %s", runtime.GOOS)
+}
+
+// parseAVFoundationScreen finds the device index of the first
+// "Capture screen N" in `ffmpeg -list_devices` output.
+func parseAVFoundationScreen(out string) (int, error) {
+	for _, line := range strings.Split(out, "\n") {
+		i := strings.Index(line, "] Capture screen")
+		if i < 0 {
+			continue
+		}
+		open := strings.LastIndex(line[:i], "[")
+		if open < 0 {
+			continue
+		}
+		var idx int
+		if _, err := fmt.Sscanf(line[open+1:i], "%d", &idx); err == nil {
+			return idx, nil
+		}
+	}
+	return 0, fmt.Errorf("no capture screen in avfoundation device list")
 }
 
 // FFmpegSource captures the host desktop with ffmpeg and emits
@@ -104,7 +135,7 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	if err != nil {
 		return err
 	}
-	input, err := captureArgs()
+	input, err := s.inputArgs(ctx, bin)
 	if err != nil {
 		return err
 	}

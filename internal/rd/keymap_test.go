@@ -42,3 +42,18 @@ func TestParseKeyTypesStrings(t *testing.T) {
 		}
 	}
 }
+
+func TestParseMacKey(t *testing.T) {
+	enter, err := parseMacKey("enter")
+	if err != nil || len(enter) != 1 || enter[0].Code != 36 {
+		t.Fatalf("enter: %+v %v", enter, err)
+	}
+	combo, err := parseMacKey("cmd+shift+a")
+	if err != nil || len(combo) != 1 || !combo[0].Win || !combo[0].Shift || combo[0].Code != 0 {
+		t.Fatalf("cmd+shift+a: %+v %v", combo, err)
+	}
+	typed, err := parseMacKey("héllo")
+	if err != nil || len(typed) != 5 || typed[1].Rune != 'é' {
+		t.Fatalf("typing: %+v %v", typed, err)
+	}
+}

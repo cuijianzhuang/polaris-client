@@ -11,10 +11,41 @@ import (
 // into SendInput events; keeping the table here makes it
 // testable on any OS.
 
-type keyStroke struct {
+// keyMods is the modifier set of a combo, shared by the
+// Windows and macOS key tables.
+type keyMods struct {
 	Ctrl, Alt, Shift, Win bool
-	VK                    uint16 // virtual-key code, when Rune == 0
-	Rune                  rune   // character to type as unicode input
+}
+
+type keyStroke struct {
+	keyMods
+	VK   uint16 // virtual-key code, when Rune == 0
+	Rune rune   // character to type as unicode input
+}
+
+// splitCombo splits "ctrl+shift+esc" into its modifiers and the
+// final key token. Without a '+', the whole name is the token.
+func splitCombo(name string) (keyMods, string, error) {
+	var mods keyMods
+	if !strings.Contains(name, "+") {
+		return mods, name, nil
+	}
+	parts := strings.Split(name, "+")
+	for _, p := range parts[:len(parts)-1] {
+		switch strings.ToLower(strings.TrimSpace(p)) {
+		case "ctrl", "control":
+			mods.Ctrl = true
+		case "alt":
+			mods.Alt = true
+		case "shift":
+			mods.Shift = true
+		case "win", "meta", "cmd":
+			mods.Win = true
+		default:
+			return mods, "", fmt.Errorf("unknown modifier %q", p)
+		}
+	}
+	return mods, strings.TrimSpace(parts[len(parts)-1]), nil
 }
 
 var namedKeys = map[string]uint16{
@@ -42,31 +73,18 @@ func parseKey(name string) ([]keyStroke, error) {
 		return nil, fmt.Errorf("empty key")
 	}
 	if strings.Contains(name, "+") {
-		parts := strings.Split(name, "+")
-		var st keyStroke
-		for _, p := range parts[:len(parts)-1] {
-			switch strings.ToLower(strings.TrimSpace(p)) {
-			case "ctrl", "control":
-				st.Ctrl = true
-			case "alt":
-				st.Alt = true
-			case "shift":
-				st.Shift = true
-			case "win", "meta", "cmd":
-				st.Win = true
-			default:
-				return nil, fmt.Errorf("unknown modifier %q", p)
-			}
+		mods, last, err := splitCombo(name)
+		if err != nil {
+			return nil, err
 		}
-		last := strings.TrimSpace(parts[len(parts)-1])
 		one, err := singleKey(last)
 		if err != nil {
 			return nil, err
 		}
-		one.Ctrl = st.Ctrl || one.Ctrl
-		one.Alt = st.Alt || one.Alt
-		one.Shift = st.Shift || one.Shift
-		one.Win = st.Win || one.Win
+		one.Ctrl = mods.Ctrl || one.Ctrl
+		one.Alt = mods.Alt || one.Alt
+		one.Shift = mods.Shift || one.Shift
+		one.Win = mods.Win || one.Win
 		return []keyStroke{one}, nil
 	}
 	if one, err := singleKey(name); err == nil {
@@ -99,7 +117,7 @@ func singleKey(name string) (keyStroke, error) {
 	case r >= 'a' && r <= 'z':
 		return keyStroke{VK: uint16(unicode.ToUpper(r))}, nil
 	case r >= 'A' && r <= 'Z':
-		return keyStroke{VK: uint16(r), Shift: true}, nil
+		return keyStroke{keyMods: keyMods{Shift: true}, VK: uint16(r)}, nil
 	case r >= '0' && r <= '9':
 		return keyStroke{VK: uint16(r)}, nil
 	}

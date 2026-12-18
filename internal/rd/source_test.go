@@ -66,3 +66,17 @@ func TestPickEncoder(t *testing.T) {
 		t.Fatalf("empty probe should fall back to libx264, got %s", got)
 	}
 }
+
+func TestParseAVFoundationScreen(t *testing.T) {
+	out := "[AVFoundation indev @ 0x7f9] AVFoundation video devices:\n" +
+		"[AVFoundation indev @ 0x7f9] [0] FaceTime HD Camera\n" +
+		"[AVFoundation indev @ 0x7f9] [2] Capture screen 0\n" +
+		"[AVFoundation indev @ 0x7f9] AVFoundation audio devices:\n"
+	idx, err := parseAVFoundationScreen(out)
+	if err != nil || idx != 2 {
+		t.Fatalf("want screen index 2, got %d, %v", idx, err)
+	}
+	if _, err := parseAVFoundationScreen("no devices"); err == nil {
+		t.Fatal("missing screen should error")
+	}
+}
