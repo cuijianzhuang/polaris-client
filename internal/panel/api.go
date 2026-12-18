@@ -1,0 +1,226 @@
+// Package panel is the control-plane client for the Polaris panel's
+// /wg-client API (design wireguard-p2p-client §5, implemented panel-side
+// in C0). All endpoints except register take the device token as a
+// Bearer credential.
+package panel
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// ErrRevoked marks the device-revoked answer (403 device_revoked):
+// the panel has revoked this device's key and token together.
+var ErrRevoked = errors.New("device revoked by panel")
+
+// ErrUnauthorized marks a plain token rejection (401): the token alone
+// was revoked (logout elsewhere / reregister), the key row may live.
+var ErrUnauthorized = errors.New("device token rejected")
+
+type Client struct {
+	base  string // <panel>/api/v1
+	token string
+	http  *http.Client
+}
+
+// New builds a client for a panel base URL as entered by the user
+// (it may already carry a secret admin-path prefix).
+func New(panelURL, token string) *Client {
+	return &Client{
+		base:  strings.TrimRight(panelURL, "/") + "/api/v1",
+		token: token,
+		http:  &http.Client{}, // no global timeout: peers long-polls
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusForbidden && strings.Contains(string(raw), "device_revoked") {
+		return ErrRevoked
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrUnauthorized
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("panel %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(raw)))
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("decode %s response: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// --- wire shapes (mirror internal/panel/wireguard_client.go) ---
+
+type RegisterRequest struct {
+	Code         string `json:"code"`
+	PublicKey    string `json:"publicKey"`
+	PresharedKey string `json:"presharedKey"`
+	DeviceName   string `json:"deviceName"`
+	Platform     string `json:"platform"`
+}
+
+type RegisterResponse struct {
+	DeviceToken string `json:"deviceToken"`
+	UserID      string `json:"userId"`
+	Username    string `json:"username"`
+	DeviceID    string `json:"deviceId"`
+	PublicKey   string `json:"publicKey"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+type Hub struct {
+	ServerPublicKey string   `json:"serverPublicKey"`
+	Host            string   `json:"host"`
+	Port            int      `json:"port"`
+	Pool            string   `json:"pool"`
+	MTU             int      `json:"mtu"`
+	DNS             []string `json:"dns"`
+	Routes          []string `json:"routes"`
+	FullTunnel      bool     `json:"fullTunnel"`
+	ClientToClient  bool     `json:"clientToClient"`
+	AllowDirect     bool     `json:"allowDirect"`
+}
+
+type Self struct {
+	Address    string   `json:"address"`
+	Subnets    []string `json:"subnets"`
+	PublicKey  string   `json:"publicKey"`
+	DeviceName string   `json:"deviceName"`
+}
+
+type Inbound struct {
+	InboundID string `json:"inboundId"`
+	Tag       string `json:"tag"`
+	Hub       Hub    `json:"hub"`
+	Self      Self   `json:"self"`
+}
+
+type InboundsResponse struct {
+	Revoked  bool      `json:"revoked"`
+	UserID   string    `json:"userId"`
+	DeviceID string    `json:"deviceId"`
+	Inbounds []Inbound `json:"inbounds"`
+}
+
+type EndpointCandidate struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	Kind string `json:"kind"` // public | lan
+}
+
+type EndpointsRequest struct {
+	InboundID  string              `json:"inboundId"`
+	NATType    string              `json:"natType"` // cone | symmetric | unknown
+	Candidates []EndpointCandidate `json:"candidates"`
+}
+
+type Peer struct {
+	UserID      string              `json:"userId"`
+	Username    string              `json:"username"`
+	DeviceID    string              `json:"deviceId"`
+	DeviceName  string              `json:"deviceName"`
+	PublicKey   string              `json:"publicKey"`
+	KeySource   string              `json:"keySource"`
+	Address     string              `json:"address"`
+	Subnets     []string            `json:"subnets"`
+	Endpoints   []EndpointCandidate `json:"endpoints,omitempty"`
+	NATType     string              `json:"natType,omitempty"`
+	EndpointAge int                 `json:"endpointAgeSeconds,omitempty"`
+	PSK         string              `json:"presharedKey,omitempty"`
+}
+
+type PeersSnapshot struct {
+	InboundID   string `json:"inboundId"`
+	Tag         string `json:"tag"`
+	Revoked     bool   `json:"revoked"`
+	AllowDirect bool   `json:"allowDirect"`
+	Hub         Hub    `json:"hub"`
+	Self        Self   `json:"self"`
+	Peers       []Peer `json:"peers"`
+	Version     int64  `json:"version"`
+	Changed     bool   `json:"changed"`
+}
+
+// Register exchanges a registration code for a device token.
+func (c *Client) Register(ctx context.Context, r RegisterRequest) (*RegisterResponse, error) {
+	var out RegisterResponse
+	if err := c.do(ctx, http.MethodPost, "/wg-client/register", r, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Inbounds lists the mesh inbounds this device may join.
+func (c *Client) Inbounds(ctx context.Context) (*InboundsResponse, error) {
+	var out InboundsResponse
+	if err := c.do(ctx, http.MethodGet, "/wg-client/inbounds", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReportEndpoints publishes this device's endpoint candidates.
+func (c *Client) ReportEndpoints(ctx context.Context, r EndpointsRequest) error {
+	return c.do(ctx, http.MethodPost, "/wg-client/endpoints", r, nil)
+}
+
+// Peers long-polls one inbound's peer snapshot. since is the last seen
+// version (0 = full snapshot); waitSeconds caps the server hold.
+func (c *Client) Peers(ctx context.Context, inboundID string, since int64, waitSeconds int) (*PeersSnapshot, error) {
+	path := fmt.Sprintf("/wg-client/peers?inboundId=%s&since=%d&wait=%d", inboundID, since, waitSeconds)
+	var out PeersSnapshot
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+type ReregisterRequest struct {
+	PublicKey    string `json:"publicKey"`
+	PresharedKey string `json:"presharedKey"`
+}
+
+// Reregister rotates this device's keypair + PSK, keeping the DeviceID.
+func (c *Client) Reregister(ctx context.Context, r ReregisterRequest) error {
+	return c.do(ctx, http.MethodPost, "/wg-client/reregister", r, nil)
+}
+
+// Logout revokes only the device token (the key row survives).
+func (c *Client) Logout(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return c.do(ctx, http.MethodPost, "/wg-client/logout", nil, nil)
+}

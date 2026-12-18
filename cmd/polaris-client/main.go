@@ -1,0 +1,281 @@
+// polaris-client is the Polaris unified desktop client (design
+// polaris-client-plan): one login, three capabilities. This build
+// ships the foundation (identity, control-plane sync) and the mesh
+// module in relay mode (batch C1). Proxy and remote-desktop modules
+// land in later batches.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+
+	"github.com/cuijianzhuang/polaris-client/internal/daemon"
+	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/store"
+)
+
+func main() {
+	log.SetFlags(log.LstdFlags)
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "register":
+		err = cmdRegister(os.Args[2:])
+	case "login":
+		err = cmdLogin()
+	case "status":
+		err = cmdStatus(os.Args[2:])
+	case "daemon":
+		err = cmdDaemon(os.Args[2:])
+	case "connect":
+		err = cmdSuspend(os.Args[2:], false)
+	case "disconnect":
+		err = cmdSuspend(os.Args[2:], true)
+	case "reregister":
+		err = cmdReregister(os.Args[2:])
+	case "logout":
+		err = cmdLogout(os.Args[2:])
+	case "version":
+		fmt.Println("polaris-client dev (C1: foundation + mesh relay)")
+	default:
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `usage: polaris-client <command> [flags]
+
+commands:
+  register    register this device with a panel registration code
+  login       sign in via the panel (not yet available, see output)
+  status      show registration state and joined inbounds
+  daemon      run the client daemon (sync + tunnels) in the foreground
+  connect     allow the daemon to bring tunnels up
+  disconnect  ask the daemon to tear tunnels down
+  reregister  rotate this device's keypair and preshared key
+  logout      revoke the device token on the panel and locally
+  version     print the build batch`)
+}
+
+func dirFlag(fs *flag.FlagSet) *string {
+	return fs.String("config-dir", "", "state directory (default: system location)")
+}
+
+func loadDir(override string) (string, *store.State, error) {
+	dir, err := store.DefaultDir(override)
+	if err != nil {
+		return "", nil, err
+	}
+	st, err := store.Load(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, st, nil
+}
+
+func cmdRegister(args []string) error {
+	fs := flag.NewFlagSet("register", flag.ExitOnError)
+	panelURL := fs.String("panel", "", "panel base URL (include any secret admin path prefix)")
+	code := fs.String("code", "", "registration code from the user center or admin")
+	name := fs.String("name", "", "device name (default: hostname)")
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	if *panelURL == "" || *code == "" {
+		return fmt.Errorf("--panel and --code are required")
+	}
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if *name == "" {
+		*name, _ = os.Hostname()
+	}
+	kp, err := identity.GenerateKeyPair()
+	if err != nil {
+		return err
+	}
+	psk, err := identity.GeneratePSK()
+	if err != nil {
+		return err
+	}
+	fp, err := identity.Fingerprint(kp.PublicKey)
+	if err != nil {
+		return err
+	}
+	cli := panel.New(*panelURL, "")
+	resp, err := cli.Register(context.Background(), panel.RegisterRequest{
+		Code:         *code,
+		PublicKey:    kp.PublicKey,
+		PresharedKey: psk,
+		DeviceName:   *name,
+		Platform:     runtime.GOOS,
+	})
+	if err != nil {
+		return fmt.Errorf("register: %w", err)
+	}
+	st.PanelURL = *panelURL
+	st.DeviceToken = resp.DeviceToken
+	st.UserID = resp.UserID
+	st.Username = resp.Username
+	st.DeviceID = resp.DeviceID
+	st.DeviceName = *name
+	st.PrivateKey = kp.PrivateKey
+	st.PublicKey = kp.PublicKey
+	st.PSK = psk
+	st.Fingerprint = fp
+	st.Platform = runtime.GOOS
+	if err := store.Save(dir, st); err != nil {
+		return err
+	}
+	fmt.Printf("registered as %s (user %s), public key fingerprint %s\n", resp.DeviceID, resp.Username, fp)
+	fmt.Printf("state saved in %s — run `polaris-client daemon` to connect\n", dir)
+	return nil
+}
+
+func cmdLogin() error {
+	fmt.Fprintln(os.Stderr, "browser sign-in is not available yet: the panel does not expose the authorization-code endpoint the flow needs (design remote-desktop §4). Use `polaris-client register` with a registration code for now.")
+	os.Exit(2)
+	return nil
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("state dir: %s\n", dir)
+	if !st.Registered() {
+		fmt.Println("not registered")
+		return nil
+	}
+	fmt.Printf("panel: %s\nuser: %s\ndevice: %s (%s)\npublic key fingerprint: %s\nsuspended: %v\n",
+		st.PanelURL, st.Username, st.DeviceName, st.DeviceID, st.Fingerprint, store.Suspended(dir))
+	cli := panel.New(st.PanelURL, st.DeviceToken)
+	in, err := cli.Inbounds(context.Background())
+	if err != nil {
+		return fmt.Errorf("query panel: %w", err)
+	}
+	if in.Revoked {
+		fmt.Println("device is REVOKED on the panel")
+		return nil
+	}
+	if len(in.Inbounds) == 0 {
+		fmt.Println("inbounds: none available")
+	}
+	for _, ib := range in.Inbounds {
+		fmt.Printf("inbound %s (%s): self %s, hub %s:%d, pool %s, fullTunnel=%v allowDirect=%v\n",
+			ib.Tag, ib.InboundID, ib.Self.Address, ib.Hub.Host, ib.Hub.Port, ib.Hub.Pool, ib.Hub.FullTunnel, ib.Hub.AllowDirect)
+	}
+	return nil
+}
+
+func cmdDaemon(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	d := daemon.New(dir, st, log.Default())
+	if err := d.Run(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func cmdSuspend(args []string, on bool) error {
+	fs := flag.NewFlagSet("suspend", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, err := store.DefaultDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if err := store.SetSuspended(dir, on); err != nil {
+		return err
+	}
+	if on {
+		fmt.Println("disconnect requested; a running daemon will tear tunnels down")
+	} else {
+		fmt.Println("connect requested; a running daemon will bring tunnels up")
+	}
+	return nil
+}
+
+func cmdReregister(args []string) error {
+	fs := flag.NewFlagSet("reregister", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if !st.Registered() {
+		return fmt.Errorf("not registered")
+	}
+	kp, err := identity.GenerateKeyPair()
+	if err != nil {
+		return err
+	}
+	psk, err := identity.GeneratePSK()
+	if err != nil {
+		return err
+	}
+	fp, err := identity.Fingerprint(kp.PublicKey)
+	if err != nil {
+		return err
+	}
+	cli := panel.New(st.PanelURL, st.DeviceToken)
+	if err := cli.Reregister(context.Background(), panel.ReregisterRequest{PublicKey: kp.PublicKey, PresharedKey: psk}); err != nil {
+		return fmt.Errorf("reregister: %w", err)
+	}
+	st.PrivateKey, st.PublicKey, st.PSK, st.Fingerprint = kp.PrivateKey, kp.PublicKey, psk, fp
+	if err := store.Save(dir, st); err != nil {
+		return err
+	}
+	fmt.Printf("keys rotated; new public key fingerprint %s (restart the daemon to apply)\n", fp)
+	return nil
+}
+
+func cmdLogout(args []string) error {
+	fs := flag.NewFlagSet("logout", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if st.Registered() {
+		cli := panel.New(st.PanelURL, st.DeviceToken)
+		if err := cli.Logout(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: panel logout failed (%v); clearing local token anyway\n", err)
+		}
+		st.DeviceToken = ""
+		if err := store.Save(dir, st); err != nil {
+			return err
+		}
+	}
+	fmt.Println("logged out (device token revoked; the key row remains on the panel)")
+	return nil
+}

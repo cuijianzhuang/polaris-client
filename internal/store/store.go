@@ -1,0 +1,134 @@
+// Package store persists the client's identity and registration state.
+// Secrets (private key, PSK, device token) live in one JSON file with
+// 0600 permissions inside a 0700 directory; nothing here logs secrets.
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// State is everything the client must remember across runs.
+type State struct {
+	PanelURL    string `json:"panelUrl"`    // as entered by the user, may carry an admin-path prefix
+	DeviceToken string `json:"deviceToken"` // bearer token for the control plane
+	UserID      string `json:"userId"`
+	Username    string `json:"username"`
+	DeviceID    string `json:"deviceId"`
+	DeviceName  string `json:"deviceName"`
+	PrivateKey  string `json:"privateKey"` // base64, never leaves the device
+	PublicKey   string `json:"publicKey"`  // base64
+	PSK         string `json:"psk"`        // base64, this device's hub preshared key
+	Fingerprint string `json:"fingerprint"`
+	Platform    string `json:"platform"`
+}
+
+// Registered reports whether a device token is present.
+func (s *State) Registered() bool { return s != nil && s.DeviceToken != "" }
+
+// DefaultDir resolves the system state directory for the platform.
+// An explicit override (flag / env) always wins; tests use it.
+func DefaultDir(override string) (string, error) {
+	if override != "" {
+		return override, nil
+	}
+	if v := os.Getenv("POLARIS_CLIENT_HOME"); v != "" {
+		return v, nil
+	}
+	switch runtime.GOOS {
+	case "windows":
+		if v := os.Getenv("ProgramData"); v != "" {
+			return filepath.Join(v, "PolarisClient"), nil
+		}
+		if v := os.Getenv("LocalAppData"); v != "" {
+			return filepath.Join(v, "PolarisClient"), nil
+		}
+		return "", fmt.Errorf("neither ProgramData nor LocalAppData is set")
+	case "darwin":
+		if os.Geteuid() == 0 {
+			return "/Library/Application Support/PolarisClient", nil
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, "Library", "Application Support", "PolarisClient"), nil
+	default: // linux and friends
+		if os.Geteuid() == 0 {
+			return "/var/lib/polaris-client", nil
+		}
+		if v := os.Getenv("XDG_DATA_HOME"); v != "" {
+			return filepath.Join(v, "polaris-client"), nil
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, ".local", "share", "polaris-client"), nil
+	}
+}
+
+func statePath(dir string) string { return filepath.Join(dir, "state.json") }
+
+// Load reads the state file; a missing file yields an empty State.
+func Load(dir string) (*State, error) {
+	raw, err := os.ReadFile(statePath(dir))
+	if os.IsNotExist(err) {
+		return &State{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read state: %w", err)
+	}
+	var st State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, fmt.Errorf("parse state: %w", err)
+	}
+	return &st, nil
+}
+
+// Save writes the state atomically with owner-only permissions.
+func Save(dir string, st *State) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create state dir: %w", err)
+	}
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := statePath(dir) + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	if err := os.Rename(tmp, statePath(dir)); err != nil {
+		return fmt.Errorf("commit state: %w", err)
+	}
+	return nil
+}
+
+// SuspendedPath marks the user-requested disconnect state; the daemon
+// tears tunnels down while it exists.
+func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
+
+// Suspended reports whether the user asked to disconnect.
+func Suspended(dir string) bool {
+	_, err := os.Stat(SuspendedPath(dir))
+	return err == nil
+}
+
+// SetSuspended toggles the disconnect marker.
+func SetSuspended(dir string, on bool) error {
+	if on {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(SuspendedPath(dir), []byte("1"), 0o600)
+	}
+	err := os.Remove(SuspendedPath(dir))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
