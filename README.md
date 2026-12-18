@@ -115,7 +115,11 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   事件透出、无交互 UX。
 - **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
   （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
-  的三个后续 job 构建上传。
+  的三个后续 job 构建上传。Windows 安装程序同时装桌面应用
+  （polaris-app，即定稿 UI）与 CLI/daemon，开始菜单与桌面快捷
+  方式指向桌面应用，Web 控制台入口保留在程序组里；Linux 与
+  macOS 的包仍只含 CLI，桌面应用是 Release 里的独立
+  polaris-app 压缩包。
 - **桌面应用（polaris-app）**：Wails v3 + 系统 WebView 实现，界面就是
   定稿的 Apple 美学原型本身（HTML/CSS/JS，浅色 + 深色双主题），
   Fyne 版因渲染精度不达标已弃用。与守护进程共用同一状态目录：
