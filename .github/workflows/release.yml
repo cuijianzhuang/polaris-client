@@ -175,7 +175,7 @@ jobs:
           # The desktop app ships inside the installer too: without
           # it a Windows install only had the CLI and the web console.
           $env:CGO_ENABLED = "0"
-          go build -trimpath -ldflags "-s -w -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o packaging/stage/polaris-app.exe ./cmd/polaris-app
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o packaging/stage/polaris-app.exe ./cmd/polaris-app
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
           if (-not $iscc) { choco install innosetup -y --no-progress }
           ISCC.exe /DAppVersion=$ver packaging/polaris-client.iss
@@ -194,7 +194,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${env:GITHUB_REF_NAME}" }
-          go build -trimpath -ldflags "-s -w -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o polaris-app.exe ./cmd/polaris-app
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$ver -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o polaris-app.exe ./cmd/polaris-app
           Compress-Archive polaris-app.exe "polaris-app-$ver-windows-amd64.zip"
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
