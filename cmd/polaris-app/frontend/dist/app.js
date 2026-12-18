@@ -9,6 +9,8 @@ const MOCK = {
   enrolled: true, username: "cui", deviceName: "home-pc",
   panelURL: "https://polaris.cuijianzhuang.com", suspended: false,
   proxyMode: "tun", proxySet: true, ovpn: false, preferred: "ib1",
+  hasMe: true, planName: "专业版", planStatus: "active", planExpiresAt: Math.floor(Date.now() / 1000) + 30 * 86400,
+  planUpload: 5368709120, planDownload: 28991029248, planTotal: 214748364800, accountExpiresAt: 0, rdEntitled: true,
   mesh: [
     { inboundId: "ib1", tag: "Tokyo", up: true, peers: 3, directPeers: 1, hubRTTMillis: 47, lastHandshakeAt: Math.floor(Date.now() / 1000) - 42 },
     { inboundId: "ib2", tag: "HongKong", up: false, peers: 0, directPeers: 0, hubRTTMillis: 0, lastHandshakeAt: 0 },
@@ -26,6 +28,18 @@ function ago(unix) {
   if (d < 60) return d + " 秒前";
   if (d < 3600) return Math.floor(d / 60) + " 分钟前";
   return Math.floor(d / 3600) + " 小时前";
+}
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0, v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (v >= 100 ? Math.round(v) : v.toFixed(1)) + " " + u[i];
+}
+function fmtDate(unix) {
+  if (!unix) return "—";
+  const d = new Date(unix * 1000);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -95,6 +109,11 @@ function render() {
     ? `<div class="kv"><span class="k">用户</span><span class="v">${esc(snap.username)}</span></div>
        <div class="kv"><span class="k">设备</span><span class="v">${esc(snap.deviceName)}</span></div>
        <div class="kv"><span class="k">面板</span><span class="v">${esc(snap.panelURL)}</span></div>`
+      + (snap.hasMe ? `
+       <div class="kv"><span class="k">套餐</span><span class="v">${esc(snap.planName || "无套餐")}</span></div>
+       <div class="kv"><span class="k">流量</span><span class="v">${fmtBytes((snap.planUpload || 0) + (snap.planDownload || 0))} / ${snap.planTotal ? fmtBytes(snap.planTotal) : "不限"}</span></div>
+       <div class="kv"><span class="k">到期</span><span class="v">${fmtDate(snap.planExpiresAt || snap.accountExpiresAt)}</span></div>
+       <div class="kv"><span class="k">远程桌面</span><span class="v">${snap.rdEntitled ? "已开通" : "未开通"}</span></div>` : "")
     : `<div class="kv"><span class="k">状态</span><span class="v">未登录</span></div>`;
   $("loginBox").style.display = snap.enrolled ? "none" : "block";
   if (snap.enrollStatus) $("enrollStat").textContent = snap.enrollStatus;
@@ -135,10 +154,12 @@ function renderPending(pend) {
 async function refreshHosts() {
   const hosts = A ? await call("RDHosts") : (snap && snap.enrolled ? MOCK_HOSTS : []);
   if (!hosts) return;
+  const noEnt = !!(snap && snap.hasMe && !snap.rdEntitled);
+  $("rdNoEnt").style.display = noEnt ? "block" : "none";
   $("hostCards").innerHTML = hosts.map((h) => `
     <div class="card mod"><div class="top"><span class="ic">▣</span><b>${esc(h.deviceName)}</b><span class="st"><span class="dot${h.online ? " on" : ""}"></span>${h.online ? "在线" : "离线"}</span></div>
       <p>${esc(h.username)} 的设备</p>
-      <div class="row2"><span>${h.online ? "可发起会话" : "离线不可连接"}</span><button class="btn primary" data-conn="${esc(h.userId)}|${esc(h.deviceId)}|${esc(h.deviceName)}" ${h.online ? "" : "disabled"}>连接</button></div></div>`).join("");
+      <div class="row2"><span>${noEnt ? "套餐未包含远程桌面" : (h.online ? "可发起会话" : "离线不可连接")}</span><button class="btn primary" data-conn="${esc(h.userId)}|${esc(h.deviceId)}|${esc(h.deviceName)}" ${h.online && !noEnt ? "" : "disabled"}>连接</button></div></div>`).join("");
   document.querySelectorAll("[data-conn]").forEach((b) => b.onclick = () => connect(b.dataset.conn.split("|")));
 }
 

@@ -116,7 +116,48 @@ func (s *Service) saveEnroll(panelURL string, resp *panel.RegisterResponse, kp i
 	st.PSK = psk
 	st.Fingerprint = fp
 	st.Platform = runtime.GOOS
-	return store.Save(s.Dir, st)
+	if err := store.Save(s.Dir, st); err != nil {
+		return err
+	}
+	// Pull the plan & entitlements right away so the account page
+	// shows them without waiting for the daemon's next sync.
+	s.refreshMe(panelURL, resp.DeviceToken)
+	return nil
+}
+
+// refreshMe fetches /wg-client/me with an explicit panel + token
+// (used right after enrollment, before the state file is the
+// source of truth for a client).
+func (s *Service) refreshMe(panelURL, token string) {
+	s.fetchMe(panel.New(panelURL, token))
+}
+
+// RefreshMe re-fetches the plan & entitlements for the enrolled
+// user into me.json. Best-effort: an older panel without the
+// endpoint leaves the cached copy untouched.
+func (s *Service) RefreshMe() {
+	c, err := s.client()
+	if err != nil {
+		return
+	}
+	s.fetchMe(c)
+}
+
+func (s *Service) fetchMe(c *panel.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	me, err := c.Me(ctx)
+	if err != nil || me == nil {
+		return
+	}
+	_ = store.WriteMeInfo(s.Dir, store.MeInfo{
+		UserID: me.UserID, Username: me.Username, AccountExpiresAt: me.AccountExpiresAt,
+		PlanName: me.Plan.Name, PlanNext: me.Plan.Next, PlanStatus: me.Plan.Status,
+		PlanUploadBytes: me.Plan.UploadBytes, PlanDownloadBytes: me.Plan.DownloadBytes,
+		PlanTotalBytes: me.Plan.TotalBytes, PlanExpiresAt: me.Plan.ExpiresAt, PlanSpeedNote: me.Plan.SpeedNote,
+		RemoteDesktop: me.Entitlements.RemoteDesktop, RemoteDesktopMaxSessions: me.Entitlements.RemoteDesktopMaxSessions,
+		FetchedAt: time.Now().Unix(),
+	})
 }
 
 // EnrollBrowser runs the browser authorization flow (blocks until
@@ -189,6 +230,7 @@ func (s *Service) Logout() error {
 		_ = panel.New(st.PanelURL, st.DeviceToken).Logout(ctx)
 		cancel()
 	}
+	store.RemoveMeInfo(s.Dir)
 	return store.RemoveState(s.Dir)
 }
 

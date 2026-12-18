@@ -33,6 +33,19 @@ type Snapshot struct {
 	Preferred  string             `json:"preferred"`
 	Mesh       []store.MeshStatus `json:"mesh"`
 
+	// Plan & entitlements from the cached /wg-client/me answer
+	// (me.json). HasMe is false until the panel first answers —
+	// the account page then shows just the identity rows.
+	HasMe            bool   `json:"hasMe"`
+	PlanName         string `json:"planName"`
+	PlanStatus       string `json:"planStatus"`
+	PlanExpiresAt    int64  `json:"planExpiresAt"` // unix seconds, 0 = none
+	PlanUpload       int64  `json:"planUpload"`
+	PlanDownload     int64  `json:"planDownload"`
+	PlanTotal        int64  `json:"planTotal"` // 0 = unlimited
+	AccountExpiresAt int64  `json:"accountExpiresAt"`
+	RDEntitled       bool   `json:"rdEntitled"`
+
 	// EnrollStatus is filled in by Service (last login attempt).
 	EnrollStatus string `json:"enrollStatus,omitempty"`
 }
@@ -48,6 +61,17 @@ func LoadSnapshot(dir string) Snapshot {
 	}
 	v.Suspended = store.Suspended(dir)
 	v.Preferred = store.PreferredInbound(dir)
+	if me, ok := store.ReadMeInfo(dir); ok {
+		v.HasMe = true
+		v.PlanName = me.PlanName
+		v.PlanStatus = me.PlanStatus
+		v.PlanExpiresAt = me.PlanExpiresAt
+		v.PlanUpload = me.PlanUploadBytes
+		v.PlanDownload = me.PlanDownloadBytes
+		v.PlanTotal = me.PlanTotalBytes
+		v.AccountExpiresAt = me.AccountExpiresAt
+		v.RDEntitled = me.RemoteDesktop
+	}
 	if _, err := os.Stat(store.OVPNProfilePath(dir)); err == nil {
 		v.OVPN = true
 	}
