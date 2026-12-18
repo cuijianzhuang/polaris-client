@@ -189,7 +189,7 @@ type MeshStatus struct {
 	InboundID       string `json:"inboundId"`
 	Tag             string `json:"tag"`
 	Up              bool   `json:"up"`
-	HubRTTMillis    int64  `json:"hubRttMillis,omitempty"`
+	HubRTTMillis    int64  `json:"hubRTTMillis,omitempty"`
 	LastHandshakeAt int64  `json:"lastHandshakeAt,omitempty"` // unix seconds, hub peer
 	Peers           int    `json:"peers"`
 	DirectPeers     int    `json:"directPeers"`
