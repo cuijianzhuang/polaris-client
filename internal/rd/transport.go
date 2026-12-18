@@ -1,0 +1,323 @@
+package rd
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
+)
+
+// HandshakePort is where the host listens for session handshakes
+// on its tunnel addresses after panel consent.
+const HandshakePort = 47920
+
+type handshakeMsg struct {
+	SessionID  string `json:"sessionId"`
+	FromDevice string `json:"fromDeviceId"`
+	Offer      string `json:"offer,omitempty"`
+	Answer     string `json:"answer,omitempty"`
+	Nonce      string `json:"nonce"`
+	Tag        string `json:"tag"`
+}
+
+// Session is one live WebRTC connection (either role).
+type Session struct {
+	PC      *webrtc.PeerConnection
+	Input   *webrtc.DataChannel
+	Packets atomic.Int64
+	OnInput func(ev InputEvent)
+	closed  atomic.Bool
+}
+
+func (s *Session) Close() {
+	if s.closed.Swap(true) {
+		return
+	}
+	_ = s.PC.Close()
+}
+
+// SendInput pushes one input event (controller side).
+func (s *Session) SendInput(ev InputEvent) error {
+	if s.Input == nil {
+		return fmt.Errorf("no input channel")
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return s.Input.SendText(string(raw))
+}
+
+func newPeerConnection(tunnelIPs []string) (*webrtc.PeerConnection, error) {
+	se := webrtc.SettingEngine{}
+	// No ICE servers are configured, so only host candidates can
+	// ever appear (design: no STUN/TURN). NAT1To1 + the IP filter
+	// pin those host candidates to the tunnel addresses.
+	if len(tunnelIPs) > 0 {
+		se.SetNAT1To1IPs(tunnelIPs, webrtc.ICECandidateTypeHost)
+		allowed := map[string]bool{}
+		for _, s := range tunnelIPs {
+			allowed[s] = true
+		}
+		se.SetIPFilter(func(ip net.IP) bool {
+			return ip.IsLoopback() || allowed[ip.String()]
+		})
+	}
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	return api.NewPeerConnection(webrtc.Configuration{})
+}
+
+func waitGathered(ctx context.Context, pc *webrtc.PeerConnection) (string, error) {
+	done := webrtc.GatheringCompletePromise(pc)
+	select {
+	case <-done:
+		return pc.LocalDescription().SDP, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (s *Session) wireDataChannel(dc *webrtc.DataChannel) {
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var ev InputEvent
+		if err := json.Unmarshal(msg.Data, &ev); err == nil && s.OnInput != nil {
+			s.OnInput(ev)
+		}
+	})
+}
+
+func (s *Session) waitConnected(ctx context.Context) error {
+	done := make(chan struct{})
+	s.PC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateConnected {
+			close(done)
+		}
+	})
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(25 * time.Second):
+		return fmt.Errorf("webrtc connect timeout")
+	}
+}
+
+// --- Controller side ---------------------------------------------
+
+// DialSession performs the signed handshake to the host's tunnel
+// address and returns a connected session.
+func DialSession(ctx context.Context, hostAddr, sessionID, ourDeviceID, ourPrivateB64, hostPublicB64 string, tunnelIPs []string) (*Session, error) {
+	pc, err := newPeerConnection(tunnelIPs)
+	if err != nil {
+		return nil, err
+	}
+	sess := &Session{PC: pc}
+	dc, err := pc.CreateDataChannel("input", nil)
+	if err != nil {
+		return nil, err
+	}
+	sess.Input = dc
+	// A video transceiver so the host's screen track has a home.
+	if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+		return nil, err
+	}
+	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			if _, _, err := track.ReadRTP(); err != nil {
+				return
+			}
+			sess.Packets.Add(1)
+		}
+	})
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := pc.SetLocalDescription(offer); err != nil {
+		return nil, err
+	}
+	sdp, err := waitGathered(ctx, pc)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := SharedSecret(ourPrivateB64, hostPublicB64)
+	if err != nil {
+		return nil, err
+	}
+	nonce := fmt.Sprintf("%d", time.Now().UnixNano())
+	msg := handshakeMsg{SessionID: sessionID, FromDevice: ourDeviceID, Offer: sdp, Nonce: nonce, Tag: HandshakeTag(shared, sessionID, sdp, nonce)}
+	answer, err := exchange(ctx, hostAddr, msg)
+	if err != nil {
+		return nil, err
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		return nil, err
+	}
+	if err := sess.waitConnected(ctx); err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+func exchange(ctx context.Context, hostAddr string, msg handshakeMsg) (string, error) {
+	d := net.Dialer{Timeout: 10 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", hostAddr)
+	if err != nil {
+		return "", fmt.Errorf("dial host handshake: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	raw, _ := json.Marshal(msg)
+	if _, err := conn.Write(append(raw, '\n')); err != nil {
+		return "", err
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return "", fmt.Errorf("read handshake answer: %w", err)
+	}
+	var resp handshakeMsg
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &resp); err != nil {
+		return "", err
+	}
+	if resp.Answer == "" {
+		return "", fmt.Errorf("host refused the handshake")
+	}
+	return resp.Answer, nil
+}
+
+// --- Host side -----------------------------------------------------
+
+// HostServer answers handshakes for accepted sessions.
+// LookupPeer resolves (sessionID) → the controller's identity
+// public key (base64) and whether that session may proceed.
+type HostServer struct {
+	OurPrivateB64 string
+	OurDeviceID   string
+	LookupPeer    func(sessionID string) (controllerDeviceID, controllerPublicB64 string, ok bool)
+	Injector      Injector
+	TunnelIPs     []string
+	Logf          func(format string, args ...any)
+	OnSession     func(sessionID string, sess *Session)
+}
+
+// Serve accepts handshakes until ctx ends.
+func (h *HostServer) Serve(ctx context.Context, ln net.Listener) {
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go h.handle(ctx, conn)
+	}
+}
+
+// Listen binds the handshake port.
+func (h *HostServer) Listen() (net.Listener, error) {
+	return net.Listen("tcp", fmt.Sprintf(":%d", HandshakePort))
+}
+
+func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return
+	}
+	var msg handshakeMsg
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &msg); err != nil {
+		return
+	}
+	ctrlDevice, ctrlPub, ok := h.LookupPeer(msg.SessionID)
+	if !ok || ctrlDevice != msg.FromDevice {
+		h.logf("rd: handshake for unknown/unaccepted session %s refused", msg.SessionID)
+		return
+	}
+	shared, err := SharedSecret(h.OurPrivateB64, ctrlPub)
+	if err != nil || !VerifyTag(shared, msg.SessionID, msg.Offer, msg.Nonce, msg.Tag) {
+		h.logf("rd: handshake authentication failed for session %s", msg.SessionID)
+		return
+	}
+	pc, err := newPeerConnection(h.TunnelIPs)
+	if err != nil {
+		return
+	}
+	sess := &Session{PC: pc, OnInput: func(ev InputEvent) {
+		if h.Injector != nil {
+			h.Injector.Apply(ev)
+		}
+	}}
+	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+		if dc.Label() == "input" {
+			sess.Input = dc
+			sess.wireDataChannel(dc)
+		}
+	})
+	// Placeholder video source: the capture seam. Sends one tiny
+	// RTP packet per second so the transport path is exercised
+	// end to end; real frames arrive with the DXGI source.
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "screen", "polaris-rd")
+	if err != nil {
+		return
+	}
+	if _, err := pc.AddTrack(track); err != nil {
+		return
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: msg.Offer}); err != nil {
+		return
+	}
+	answer, err := pc.CreateAnswer(nil)
+	if err != nil {
+		return
+	}
+	if err := pc.SetLocalDescription(answer); err != nil {
+		return
+	}
+	sdp, err := waitGathered(ctx, pc)
+	if err != nil {
+		return
+	}
+	resp, _ := json.Marshal(handshakeMsg{SessionID: msg.SessionID, Answer: sdp, Nonce: msg.Nonce})
+	if _, err := conn.Write(append(resp, '\n')); err != nil {
+		return
+	}
+	if err := sess.waitConnected(ctx); err != nil {
+		h.logf("rd: session %s did not connect: %v", msg.SessionID, err)
+		return
+	}
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		seq := uint16(0)
+		for range t.C {
+			if sess.closed.Load() {
+				return
+			}
+			seq++
+			_ = track.WriteRTP(&rtp.Packet{
+				Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(time.Now().Unix())},
+				Payload: []byte{0x00, 0x00, 0x00, 0x01, 0x67},
+			})
+		}
+	}()
+	if h.OnSession != nil {
+		h.OnSession(msg.SessionID, sess)
+	}
+}
+
+func (h *HostServer) logf(format string, args ...any) {
+	if h.Logf != nil {
+		h.Logf(format, args...)
+	}
+}
