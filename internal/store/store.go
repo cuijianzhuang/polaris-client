@@ -245,6 +245,12 @@ func SetProxyMode(dir, mode string) error {
 
 func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
 
+// OpenVPN module files: the user-supplied .ovpn profile and the
+// optional auth-user-pass credentials file. Presence of the
+// profile is what enables the module.
+func OVPNProfilePath(dir string) string { return filepath.Join(dir, "ovpn-profile.ovpn") }
+func OVPNAuthPath(dir string) string    { return filepath.Join(dir, "ovpn-auth.txt") }
+
 // Suspended reports whether the user asked to disconnect.
 func Suspended(dir string) bool {
 	_, err := os.Stat(SuspendedPath(dir))
