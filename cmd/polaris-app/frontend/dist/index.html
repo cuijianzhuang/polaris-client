@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polaris Client</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside class="side">
+    <div class="brand"><span class="logo">✛</span><div><b>Polaris</b><small>统一客户端</small></div></div>
+    <nav class="nav" id="nav">
+      <a data-view="overview" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>概览</a>
+      <a data-view="mesh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M7 11l10-4M7 13l10 4"/></svg>组网</a>
+      <a data-view="proxy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/></svg>代理</a>
+      <a data-view="rd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="4.5" width="19" height="13" rx="2"/><path d="M8.5 21h7"/></svg>远程桌面<span class="bdg" id="rdBadge">0</span></a>
+      <a data-view="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg>账户</a>
+      <a data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5a7.9 7.9 0 0 0 0-3l2-1.55-2-3.46-2.36.95a8 8 0 0 0-2.6-1.51L14.07 2.6h-4.14l-.37 2.33a8 8 0 0 0 2.6 1.51l.37 2.33h4.14l.37-2.33a8 8 0 0 0 2.6-1.51l2.36.95 2-3.46z"/></svg>设置</a>
+    </nav>
+    <div class="foot">
+      <div class="usermenu" id="userMenu">
+        <div class="uh"><span class="avatar" style="width:34px;height:34px;font-size:14px" id="umAvatar">?</span>
+          <div><b id="umName">未登录</b><small id="umPlan">—</small></div></div>
+        <a id="umPanel">账户详情<span class="r">面板打开</span></a>
+        <a id="umSync">立即同步<span class="r" id="umSyncAt">—</span></a>
+        <div class="sep"></div>
+        <a id="umUpdate">检查更新<span class="r" id="umVer">—</span></a>
+        <a id="umLogout">退出登录</a>
+      </div>
+      <div class="usercard" id="userCard">
+        <span class="avatar" id="ucAvatar">?</span>
+        <div style="min-width:0"><b id="ucName">未登录</b><small id="ucSub">点此登录</small></div>
+        <span class="chev">⌅</span>
+      </div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <!-- 概览 -->
+    <div class="view on" id="view-overview">
+      <div class="phead"><div><h3>概览</h3><div class="sub" id="ovPanel">—</div></div>
+        <div class="acts"><button class="btn" id="btnSuspend">暂停全部</button></div></div>
+      <div class="hero">
+        <span class="pulse">⌁</span>
+        <div><h4 id="heroTitle">组网状态</h4><p id="heroSub">加载中…</p></div>
+        <div class="stats">
+          <div class="stat"><b id="stRTT">—</b><span>中转延迟</span></div>
+          <div class="stat"><b id="stPeers">—</b><span>在线设备</span></div>
+          <div class="stat"><b id="stDirect">—</b><span>直连</span></div>
+        </div>
+      </div>
+      <div class="gap"></div>
+      <div class="grid3">
+        <div class="card mod"><div class="top"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M7 11l10-4M7 13l10 4"/></svg></span><b>组网</b><span class="st"><span class="dot" id="dotMesh"></span><span id="modMeshSt">—</span></span></div>
+          <p id="modMeshTx">—</p><div class="row2"><span id="modMeshL">—</span><span id="modMeshR">—</span></div></div>
+        <div class="card mod"><div class="top"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/></svg></span><b>代理</b><span class="st"><span class="dot" id="dotProxy"></span><span id="modProxySt">—</span></span></div>
+          <p id="modProxyTx">—</p><div class="row2"><span id="modProxyL">—</span><span id="modProxyR">—</span></div></div>
+        <div class="card mod"><div class="top"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8"/></svg></span><b>OpenVPN</b><span class="st"><span class="dot" id="dotOVPN"></span><span id="modOVPNSt">—</span></span></div>
+          <p id="modOVPNTx">—</p><div class="row2"><span>第二承载</span><span id="modOVPNR">—</span></div></div>
+      </div>
+      <div class="gap"></div>
+      <div class="card"><div class="rows" id="devRows"></div></div>
+    </div>
+
+    <!-- 组网 -->
+    <div class="view" id="view-mesh">
+      <div class="phead"><div><h3>组网</h3><div class="sub">WireGuard 节点与设备</div></div></div>
+      <div id="nodeCards" class="grid2"></div>
+      <div class="gap"></div>
+      <div class="card">
+        <div class="kv"><span class="k">节点选择</span><span class="v" id="meshPrefInfo">自动（第一个可用节点）</span></div>
+        <div class="kv"><span class="k">系统 DNS 接管<small>由 daemon 按平台实现（macOS / Windows），状态见概览</small></span><span class="v">跟随入站</span></div>
+      </div>
+    </div>
+
+    <!-- 代理 -->
+    <div class="view" id="view-proxy">
+      <div class="phead"><div><h3>代理</h3><div class="sub">sing-box · 订阅来自面板设备订阅</div></div>
+        <div class="acts"><span class="seg" id="proxySeg"><button data-m="system">系统代理</button><button data-m="tun">TUN</button></span></div></div>
+      <div class="card">
+        <div class="kv"><span class="k">当前模式</span><span class="v" id="proxyModeNow">—</span></div>
+        <div class="kv"><span class="k">订阅状态</span><span class="v" id="proxySub">—</span></div>
+        <div class="kv"><span class="k">防回环</span><span class="v">TUN 模式下自动排除组网网段与节点/面板地址</span></div>
+      </div>
+    </div>
+
+    <!-- 远程桌面 -->
+    <div class="view" id="view-rd">
+      <div class="phead"><div><h3>远程桌面</h3><div class="sub">经组网隧道 · 面板只做同意与审计</div></div></div>
+      <div id="reqList"></div>
+      <div class="grid2" id="hostCards"></div>
+      <div class="gap"></div>
+      <div class="card">
+        <div class="kv"><span class="k">允许本机被控制<small>关闭后任何设备都无法发起对本机的会话</small></span><span class="v"><span class="sw" id="swAllow"></span></span></div>
+        <div class="kv"><span class="k">同意方式</span><span class="v"><span class="seg" id="consentSeg"><button data-m="confirm">每次确认</button><button data-m="password">无人值守密码</button><button data-m="tempcode">临时验证码</button></span></span></div>
+        <div class="kv"><span class="k">状态</span><span class="v" id="rdStat">—</span></div>
+      </div>
+    </div>
+
+    <!-- 账户 -->
+    <div class="view" id="view-account">
+      <div class="phead"><div><h3>账户</h3><div class="sub">登录后自动同步组网、订阅与远控权益</div></div></div>
+      <div class="card" id="acctCard"></div>
+      <div class="loginwrap" id="loginBox">
+        <span class="logo">✛</span>
+        <h4>连接你的 Polaris 面板</h4>
+        <p>设备密钥只保存在本机</p>
+        <div class="field"><label>面板地址</label><input id="inPanel" type="text"></div>
+        <div class="field"><label>设备名</label><input id="inName" type="text"></div>
+        <button class="btn primary" id="btnLogin">在浏览器中登录并授权</button>
+        <div class="field" style="margin-top:16px"><label>登记码（无浏览器环境时用）</label><input id="inCode" type="text" placeholder="面板 /wireguard 页生成"></div>
+        <button class="btn" id="btnCode">用登记码登记</button>
+        <div class="status-line" id="enrollStat"></div>
+      </div>
+    </div>
+
+    <!-- 设置 -->
+    <div class="view" id="view-settings">
+      <div class="phead"><div><h3>设置</h3><div class="sub">本机行为与应用信息</div></div></div>
+      <div class="setgrp">通用</div>
+      <div class="card">
+        <div class="kv"><span class="k">开机时自动启动<small>登录系统后启动（系统级自启项在真机批次接入）</small></span><span class="v"><span class="sw" id="swAutoStart"></span></span></div>
+        <div class="kv"><span class="k">关闭窗口时</span><span class="v"><span class="seg" id="segClose"><button data-m="tray">隐藏到托盘</button><button data-m="quit">直接退出</button></span></span></div>
+        <div class="kv"><span class="k">语言</span><span class="v">简体中文 <span class="chev">›</span></span></div>
+      </div>
+      <div class="setgrp">外观</div>
+      <div class="card">
+        <div class="kv"><span class="k">主题</span><span class="v"><span class="seg" id="segTheme"><button data-m="system">跟随系统</button><button data-m="light">浅色</button><button data-m="dark">深色</button></span></span></div>
+        <div class="kv"><span class="k">托盘图标显示状态<small>图标颜色随连接状态变化，远控请求显示红点</small></span><span class="v"><span class="sw" id="swTray"></span></span></div>
+      </div>
+      <div class="setgrp">更新</div>
+      <div class="card">
+        <div class="kv"><span class="k">当前版本</span><span class="v"><span id="setVer">—</span> <button class="btn" id="btnCheckUpd">检查更新</button></span></div>
+        <div class="kv"><span class="k">自动检查更新<small>经面板分发通道（与 daemon 共用）</small></span><span class="v"><span class="sw" id="swUpd"></span></span></div>
+      </div>
+      <div class="setgrp">高级</div>
+      <div class="card">
+        <div class="kv"><span class="k">面板地址</span><span class="v" id="setPanel">—</span></div>
+        <div class="kv"><span class="k">数据目录</span><span class="v" id="setDir">—</span></div>
+        <div class="kv"><span class="k">守护进程</span><span class="v">polaris-client daemon（与本应用共用状态目录）</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="session">
+  <div class="sbar"><b id="sessTitle">远程桌面</b><span class="tag gray" id="sessStat">连接中…</span><span style="flex:1"></span><button class="btn danger" id="btnSessEnd">断开</button></div>
+  <div class="screenmock" id="sessScreen">对方桌面画面（抓屏在真机批次接入；当前为占位视频源）</div>
+  <div class="toolbar">
+    <span class="tb" id="tbClip">发送剪贴板</span>
+    <span class="tb" id="tbKey">发送组合键</span>
+    <span class="tb" id="tbMouse">发送鼠标</span>
+    <span style="flex:1"></span>
+    <span class="tb" id="sessPath">经组网隧道</span>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

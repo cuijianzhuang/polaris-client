@@ -12,6 +12,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
+      # cmd/polaris-app (Wails v3) links webkitgtk-6.0/gtk4 on Linux.
+      - name: webview deps
+        run: sudo apt-get update && sudo apt-get install -y libwebkitgtk-6.0-dev libgtk-4-dev
       - run: go vet ./...
       - run: go test ./...
 
@@ -25,4 +28,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
+      - name: webview deps (linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkitgtk-6.0-dev libgtk-4-dev
       - run: go build ./...
