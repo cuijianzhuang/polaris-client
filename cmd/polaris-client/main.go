@@ -18,6 +18,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/daemon"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
@@ -45,6 +46,8 @@ func main() {
 		err = cmdReregister(os.Args[2:])
 	case "logout":
 		err = cmdLogout(os.Args[2:])
+	case "proxy":
+		err = cmdProxy(os.Args[2:])
 	case "version":
 		fmt.Println("polaris-client dev (C1: foundation + mesh relay)")
 	default:
@@ -69,6 +72,7 @@ commands:
   disconnect  ask the daemon to tear tunnels down
   reregister  rotate this device's keypair and preshared key
   logout      revoke the device token on the panel and locally
+  proxy       proxy module (PX0): set-url <url> | clear-url | status
   version     print the build batch`)
 }
 
@@ -168,6 +172,11 @@ func cmdStatus(args []string) error {
 	}
 	fmt.Printf("panel: %s\nuser: %s\ndevice: %s (%s)\npublic key fingerprint: %s\nsuspended: %v\n",
 		st.PanelURL, st.Username, st.DeviceName, st.DeviceID, st.Fingerprint, store.Suspended(dir))
+	if st.SubURL != "" {
+		fmt.Printf("proxy subscription: configured (daemon runs sing-box on 127.0.0.1:%d)\n", proxy.LocalPort)
+	} else {
+		fmt.Println("proxy subscription: not configured (polaris-client proxy set-url <url>)")
+	}
 	cli := panel.New(st.PanelURL, st.DeviceToken)
 	in, err := cli.Inbounds(context.Background())
 	if err != nil {
@@ -256,6 +265,59 @@ func cmdReregister(args []string) error {
 	}
 	fmt.Printf("keys rotated; new public key fingerprint %s (restart the daemon to apply)\n", fp)
 	return nil
+}
+
+func cmdProxy(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: polaris-client proxy set-url <url> | clear-url | status [--config-dir <dir>]")
+	}
+	sub := args[0]
+	rest := args[1:]
+	var url string
+	if sub == "set-url" {
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: polaris-client proxy set-url <url> [--config-dir <dir>]")
+		}
+		url = rest[0]
+		rest = rest[1:]
+	}
+	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(rest)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "set-url":
+		st.SubURL = url
+		if err := store.Save(dir, st); err != nil {
+			return err
+		}
+		fmt.Println("proxy subscription saved; the daemon will run sing-box with it (system-proxy mode, PX0)")
+		return nil
+	case "clear-url":
+		st.SubURL = ""
+		if err := store.Save(dir, st); err != nil {
+			return err
+		}
+		fmt.Println("proxy subscription cleared")
+		return nil
+	case "status":
+		if st.SubURL == "" {
+			fmt.Println("proxy: not configured")
+			return nil
+		}
+		fmt.Printf("proxy: subscription configured, local mixed inbound 127.0.0.1:%d\n", proxy.LocalPort)
+		bin, err := proxy.FindSingBox(dir, "")
+		if err != nil {
+			fmt.Printf("proxy: %v\n", err)
+			return nil
+		}
+		fmt.Printf("proxy: sing-box at %s\n", bin)
+		return nil
+	}
+	return fmt.Errorf("unknown proxy subcommand %q", sub)
 }
 
 func cmdLogout(args []string) error {

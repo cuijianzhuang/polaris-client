@@ -3,7 +3,7 @@
 Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polaris-client-plan.md`）：
 一个登录、三项能力——代理、组网、远程桌面，共用同一套身份、令牌与套餐权益。
 
-## 当前状态：F0 地基 + C1 组网（中继模式）
+## 当前状态：F0 地基 + C1 组网（中继模式）+ PX0 代理（系统代理模式）+ Win/macOS 数据面
 
 已实现：
 
@@ -16,20 +16,27 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `unknown`）；面板吊销设备时拆隧道并退出。
 - **组网数据面（中继模式）**：wireguard-go 用户态接口，按快照渲染单个
   hub peer（keepalive 25s；组网模式 AllowedIPs = 地址池 + 推送路由 +
-  全部设备宣告子网；全隧道 = `0.0.0.0/0`）。**运行时目前只有 Linux**
-  （netlink 配址/路由）；Windows/macOS 可构建、渲染配置，但数据面会明确
-  报错，不假装已连接。DNS 下发已随配置保存，但尚未写入系统解析器。
+  全部设备宣告子网；全隧道 = `0.0.0.0/0`）。Linux 用 netlink 配址/路由；
+  Windows 用 Wintun + netsh（需把 `wintun.dll` 放在 exe 同目录、管理员
+  运行）；macOS 用 utun + ifconfig/route（root 守护进程）。**Win/macOS
+  数据面已实现但未经真机验证**，验收点是真机连通冒烟。DNS 下发已随配置
+  保存，Linux/macOS 尚未写入系统解析器（Windows 经 netsh 设主 DNS）。
+- **代理模块（PX0，系统代理模式）**：`proxy set-url <订阅地址>` 后，
+  daemon 拉取 sing-box 订阅配置、补齐本地 mixed 入站（127.0.0.1:2080）、
+  以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH，
+  本批不负责下载），并设置/还原操作系统代理（Windows 注册表、macOS
+  networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
 - **命令**：`register / status / daemon / connect / disconnect /
-  reregister / logout / version`。
+  reregister / logout / proxy / version`。
 
 未做（如实）：
 
 - `login`（浏览器授权流）：面板侧还没有授权码端点（缺口在面板，
   见 remote-desktop 设计 §4），命令会明确报错退出；先用登记码。
 - C2：NAT 探测、打洞直连与直连↔中继状态机（本批一律中继）。
-- PX（代理模块）、RD（远程桌面模块）、托盘与主窗口 UI、自动更新与
-  安装包分发：按统一规划的路线图在后续批次。
-- Windows/macOS 的数据面 applier。
+- PX1（代理 TUN 模式）、sing-box 二进制自动下载、RD（远程桌面模块）、
+  托盘与主窗口 UI、自动更新与安装包分发：按统一规划的路线图在后续批次。
+- Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
 
 ## 构建与使用
 

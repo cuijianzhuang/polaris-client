@@ -24,6 +24,7 @@ type State struct {
 	PSK         string `json:"psk"`        // base64, this device's hub preshared key
 	Fingerprint string `json:"fingerprint"`
 	Platform    string `json:"platform"`
+	SubURL      string `json:"subUrl,omitempty"` // proxy module: sing-box subscription URL
 }
 
 // Registered reports whether a device token is present.

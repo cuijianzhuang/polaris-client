@@ -22,3 +22,26 @@ func NewApplier(cfg *TunnelConfig) (Applier, error) {
 	}
 	return a, nil
 }
+
+// routeCIDRs extracts the allowed_ip networks from the UAPI config.
+func routeCIDRs(cfg *TunnelConfig) []string {
+	var out []string
+	for _, line := range splitLines(cfg.UAPI) {
+		if len(line) > 11 && line[:11] == "allowed_ip=" {
+			out = append(out, line[11:])
+		}
+	}
+	return out
+}
+
+func splitLines(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return out
+}

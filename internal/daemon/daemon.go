@@ -16,6 +16,7 @@ import (
 
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
@@ -44,6 +45,11 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 func (d *Daemon) Run(ctx context.Context) error {
 	if !d.State.Registered() {
 		return fmt.Errorf("not registered: run `polaris-client register` first")
+	}
+	// The proxy module is independent of mesh entitlement: start it
+	// even when this device has no inbounds.
+	if d.State.SubURL != "" {
+		go d.runProxy(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
 	if err != nil {
@@ -77,6 +83,37 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	case <-done:
 		return nil
+	}
+}
+
+// runProxy supervises the PX0 proxy module for the daemon's
+// lifetime: external sing-box + OS system proxy. Failures are logged
+// and never take the mesh module down with them (plan §7 isolation).
+func (d *Daemon) runProxy(ctx context.Context) {
+	for ctx.Err() == nil {
+		if store.Suspended(d.Dir) {
+			if !sleepCtx(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		bin, err := proxy.FindSingBox(d.Dir, "")
+		if err != nil {
+			d.log.Printf("proxy module idle: %v", err)
+			if !sleepCtx(ctx, 60*time.Second) {
+				return
+			}
+			continue
+		}
+		if err := proxy.ApplySysProxy(true); err != nil {
+			d.log.Printf("proxy: set system proxy: %v", err)
+		} else {
+			defer func() { _ = proxy.ApplySysProxy(false) }()
+		}
+		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf}
+		r.Supervise(ctx, d.State.SubURL)
+		_ = proxy.ApplySysProxy(false)
+		return
 	}
 }
 
