@@ -42,16 +42,16 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   回跳（带 state 校验）或 `--paste` 粘贴回到客户端，换设备令牌落盘。
   账号密码从不经过客户端。需要面板包含授权流端点的版本（Polaris #724 起）；
   登记码 `register` 仍保留为兜底。
-- **面板地址不写死**，且客户端自己就能改（自部署面板的用户填自己的地址）：
-  `login/register` 的地址优先级为 `--panel` 显式参数 > 本地存储地址 >
-  发布默认值。①本地存储地址——`polaris-client panel-url <地址>` 随时改，
-  登记前就能设（自部署用户先设成自己的面板地址再登录），登记后换地址
-  （服务端迁移、同库搬家时令牌继续可用；换成另一台面板需重新登录）；
-  ②发布默认值——发布工作流读取仓库变量 `POLARIS_DEFAULT_PANEL_URL`
-  （GitHub 仓库 Settings → Actions variables）经 ldflags 注入，只是给
-  官方部署的开箱默认值，被本地存储地址覆盖，变量未设则无默认值；
-  ③临时覆盖——环境变量 `POLARIS_PANEL_URL` 优先于存储值（已登记的运行期
-  操作），`status` 会显示实际生效地址。
+- **面板地址不写死**：**默认地址就是环境变量 `POLARIS_PANEL_URL` 的地址**
+  ——部署时设一次，服务端更换改变量即可。`login/register` 与运行期操作
+  统一按同一优先级取地址：`--panel` 显式参数 > 环境变量
+  `POLARIS_PANEL_URL`（默认地址）> 本地存储地址 > 发布注入值。
+  本地存储地址由客户端自己改：`polaris-client panel-url <地址>`，登记前
+  就能设（自部署面板的用户先设成自己的地址再登录），登记后换地址
+  （服务端迁移、同库搬家时令牌继续可用；换成另一台面板需重新登录）。
+  发布注入值是最后兜底：发布工作流读取仓库变量
+  `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
+  经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
 未做（如实）：
 

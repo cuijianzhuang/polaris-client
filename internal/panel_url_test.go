@@ -18,6 +18,15 @@ func TestResolvePanelURLPrecedence(t *testing.T) {
 			t.Fatalf("ResolvePanelURL(%q,%q,%q) = %q, want %q", c.flag, c.stored, c.baked, got, c.want)
 		}
 	}
+	// The environment variable is the default address: it beats
+	// the stored address and the baked value, loses only to --panel.
+	t.Setenv("POLARIS_PANEL_URL", "https://env.example/")
+	if got := store.ResolvePanelURL("", "https://stored.example", "https://baked.example"); got != "https://env.example" {
+		t.Fatalf("env should be the default address, got %q", got)
+	}
+	if got := store.ResolvePanelURL("https://flag.example", "https://stored.example", ""); got != "https://flag.example" {
+		t.Fatalf("flag should beat env, got %q", got)
+	}
 }
 
 func TestEffectivePanelURLPrecedence(t *testing.T) {

@@ -75,14 +75,21 @@ func DefaultDir(override string) (string, error) {
 
 func statePath(dir string) string { return filepath.Join(dir, "state.json") }
 
-// ResolvePanelURL picks the panel address for login/register:
-// explicit --panel flag first, then the address stored locally
-// (set or changed by the user with the panel-url command — this
-// is how a user overrides even the release-baked default), then
-// the build's baked default.
+// ResolvePanelURL picks the panel address for login/register.
+// The default address IS the environment variable
+// POLARIS_PANEL_URL: deployments set it once, and changing
+// servers means changing the variable — nothing is hardcoded.
+// Precedence: explicit --panel flag, then the environment
+// variable (the default address), then the locally stored
+// address (panel-url command; how a self-deployed user points
+// the client at their own server persistently), then the
+// release-baked value as a last resort.
 func ResolvePanelURL(flagVal, storedVal, bakedVal string) string {
 	if flagVal != "" {
 		return flagVal
+	}
+	if v := os.Getenv("POLARIS_PANEL_URL"); v != "" {
+		return strings.TrimRight(v, "/")
 	}
 	if storedVal != "" {
 		return storedVal
