@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // State is everything the client must remember across runs.
@@ -73,6 +74,18 @@ func DefaultDir(override string) (string, error) {
 }
 
 func statePath(dir string) string { return filepath.Join(dir, "state.json") }
+
+// EffectivePanelURL resolves which panel address to talk to: the
+// POLARIS_PANEL_URL environment variable wins (temporary switch),
+// otherwise the address stored at enrollment. The stored value is
+// changed with the panel-url command when the server migrates —
+// nothing is hardcoded.
+func EffectivePanelURL(s *State) string {
+	if v := os.Getenv("POLARIS_PANEL_URL"); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return s.PanelURL
+}
 
 // Load reads the state file; a missing file yields an empty State.
 func Load(dir string) (*State, error) {

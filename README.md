@@ -42,6 +42,13 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   回跳（带 state 校验）或 `--paste` 粘贴回到客户端，换设备令牌落盘。
   账号密码从不经过客户端。需要面板包含授权流端点的版本（Polaris #724 起）；
   登记码 `register` 仍保留为兜底。
+- **面板地址不写死**，三层可改：①发布默认值——发布工作流读取仓库变量
+  `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
+  经 ldflags 注入为 `login/register` 的 `--panel` 默认值，换服务端改变量
+  重发版即可，变量未设则必须显式传 `--panel`；②已登记设备换地址——
+  `polaris-client panel-url <新地址>` 改本地存储（服务端迁移、同库搬家时
+  令牌继续可用；换成另一台面板需重新登录）；③临时覆盖——环境变量
+  `POLARIS_PANEL_URL` 优先于存储值，`status` 会显示实际生效地址。
 
 未做（如实）：
 

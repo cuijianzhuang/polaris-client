@@ -10,9 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +28,14 @@ import (
 
 // version is stamped by the release workflow (-ldflags -X main.version).
 var version = "dev"
+
+// defaultPanelURL is stamped at release time from the GitHub
+// repository variable POLARIS_DEFAULT_PANEL_URL (-ldflags -X
+// main.defaultPanelURL), so the shipped default panel address
+// changes by editing the repo variable and cutting a release —
+// never by editing code. Empty when the variable is unset:
+// --panel is then required.
+var defaultPanelURL string
 
 func main() {
 	log.SetFlags(log.LstdFlags)
@@ -53,6 +63,8 @@ func main() {
 		err = cmdLogout(os.Args[2:])
 	case "proxy":
 		err = cmdProxy(os.Args[2:])
+	case "panel-url":
+		err = cmdPanelURL(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -78,6 +90,7 @@ commands:
   reregister  rotate this device's keypair and preshared key
   logout      revoke the device token on the panel and locally
   proxy       proxy module (PX0): set-url <url> | clear-url | status
+  panel-url   show or change the stored panel address (server migration)
   version     print the build batch`)
 }
 
@@ -99,13 +112,16 @@ func loadDir(override string) (string, *store.State, error) {
 
 func cmdRegister(args []string) error {
 	fs := flag.NewFlagSet("register", flag.ExitOnError)
-	panelURL := fs.String("panel", "", "panel base URL (include any secret admin path prefix)")
+	panelURL := fs.String("panel", defaultPanelURL, "panel base URL (include any secret admin path prefix)")
 	code := fs.String("code", "", "registration code from the user center or admin")
 	name := fs.String("name", "", "device name (default: hostname)")
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
-	if *panelURL == "" || *code == "" {
-		return fmt.Errorf("--panel and --code are required")
+	if *panelURL == "" {
+		return fmt.Errorf("--panel is required (this build has no default panel baked in)")
+	}
+	if *code == "" {
+		return fmt.Errorf("--code is required")
 	}
 	dir, st, err := loadDir(*dirF)
 	if err != nil {
@@ -163,14 +179,14 @@ func saveEnrollment(dir string, st *store.State, panelURL string, resp *panel.Re
 
 func cmdLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	panelURL := fs.String("panel", "", "panel base URL")
+	panelURL := fs.String("panel", defaultPanelURL, "panel base URL")
 	name := fs.String("name", "", "device name (default: hostname)")
 	paste := fs.Bool("paste", false, "do not open a browser; print the URL and read the code from stdin")
 	timeout := fs.Duration("timeout", 5*time.Minute, "how long to wait for browser approval")
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
 	if *panelURL == "" {
-		return fmt.Errorf("--panel is required")
+		return fmt.Errorf("--panel is required (this build has no default panel baked in)")
 	}
 	dir, st, err := loadDir(*dirF)
 	if err != nil {
@@ -220,6 +236,39 @@ func cmdLogin(args []string) error {
 	return saveEnrollment(dir, st, *panelURL, resp, kp, psk, *name, fp)
 }
 
+// cmdPanelURL shows or replaces the stored panel address. The
+// device token belongs to the panel that issued it: pointing at a
+// migrated copy of the same panel keeps working; pointing at a
+// different panel needs a fresh login/register there.
+func cmdPanelURL(args []string) error {
+	fs := flag.NewFlagSet("panel-url", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		fmt.Printf("stored panel: %s\n", st.PanelURL)
+		if eff := store.EffectivePanelURL(st); eff != st.PanelURL {
+			fmt.Printf("effective (POLARIS_PANEL_URL override): %s\n", eff)
+		}
+		return nil
+	}
+	raw := strings.TrimRight(fs.Arg(0), "/")
+	pu, err := url.Parse(raw)
+	if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
+		return fmt.Errorf("invalid panel URL %q: want http(s)://host[/prefix]", fs.Arg(0))
+	}
+	st.PanelURL = raw
+	if err := store.Save(dir, st); err != nil {
+		return err
+	}
+	fmt.Printf("panel address updated to %s\n", raw)
+	fmt.Println("note: the device token was issued by the previous panel; if this is a different panel (not a migration of it), run login/register again.")
+	return nil
+}
+
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	dirF := dirFlag(fs)
@@ -235,12 +284,15 @@ func cmdStatus(args []string) error {
 	}
 	fmt.Printf("panel: %s\nuser: %s\ndevice: %s (%s)\npublic key fingerprint: %s\nsuspended: %v\n",
 		st.PanelURL, st.Username, st.DeviceName, st.DeviceID, st.Fingerprint, store.Suspended(dir))
+	if eff := store.EffectivePanelURL(st); eff != st.PanelURL {
+		fmt.Printf("panel (POLARIS_PANEL_URL override): %s\n", eff)
+	}
 	if st.SubURL != "" {
 		fmt.Printf("proxy subscription: configured (daemon runs sing-box on 127.0.0.1:%d)\n", proxy.LocalPort)
 	} else {
 		fmt.Println("proxy subscription: not configured (polaris-client proxy set-url <url>)")
 	}
-	cli := panel.New(st.PanelURL, st.DeviceToken)
+	cli := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
 	in, err := cli.Inbounds(context.Background())
 	if err != nil {
 		return fmt.Errorf("query panel: %w", err)
@@ -318,7 +370,7 @@ func cmdReregister(args []string) error {
 	if err != nil {
 		return err
 	}
-	cli := panel.New(st.PanelURL, st.DeviceToken)
+	cli := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
 	if err := cli.Reregister(context.Background(), panel.ReregisterRequest{PublicKey: kp.PublicKey, PresharedKey: psk}); err != nil {
 		return fmt.Errorf("reregister: %w", err)
 	}
@@ -392,7 +444,7 @@ func cmdLogout(args []string) error {
 		return err
 	}
 	if st.Registered() {
-		cli := panel.New(st.PanelURL, st.DeviceToken)
+		cli := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
 		if err := cli.Logout(context.Background()); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: panel logout failed (%v); clearing local token anyway\n", err)
 		}
