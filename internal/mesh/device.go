@@ -9,6 +9,35 @@ import "fmt"
 type Applier interface {
 	Apply(cfg *TunnelConfig) error
 	Close() error
+	// Stats returns last-handshake unix seconds per peer, keyed by
+	// hex public key (0 = never handshaked). Used by the C2 direct
+	// state machine.
+	Stats() (map[string]int64, error)
+}
+
+// ParseHandshakeAges extracts last_handshake_time_sec values from
+// a wireguard UAPI get dump, keyed by the peer's hex public key.
+func ParseHandshakeAges(dump string) map[string]int64 {
+	out := map[string]int64{}
+	var cur string
+	for _, line := range splitLines(dump) {
+		switch {
+		case len(line) > 11 && line[:11] == "public_key=":
+			cur = line[11:]
+			if _, ok := out[cur]; !ok {
+				out[cur] = 0
+			}
+		case len(line) > 23 && line[:23] == "last_handshake_time_sec" && cur != "":
+			var v int64
+			for _, ch := range line[24:] {
+				if ch >= '0' && ch <= '9' {
+					v = v*10 + int64(ch-'0')
+				}
+			}
+			out[cur] = v
+		}
+	}
+	return out
 }
 
 // NewApplier creates the platform applier for one interface.
