@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,41 @@ func TestDirectProbeFailureBackoff(t *testing.T) {
 	}
 	if got := m.Decision(snap); len(got) != 1 {
 		t.Fatalf("re-probe decision = %+v", got)
+	}
+}
+
+func TestDirectSameLANFirst(t *testing.T) {
+	snap, _, _ := directSnap(t)
+	// peer offers a public candidate AND a LAN candidate on our subnet
+	snap.Peers[0].Endpoints = []panel.EndpointCandidate{
+		{Host: "1.2.3.4", Port: 51820, Kind: "public"},
+		{Host: "192.168.1.50", Port: 51821, Kind: "lan"},
+	}
+	_, lanNet, _ := net.ParseCIDR("192.168.1.0/24")
+	m := direct.NewManager()
+	m.SetLocalNetworks([]*net.IPNet{lanNet})
+	t0 := time.Unix(1_700_000_000, 0)
+	m.Update(snap, nil, t0)
+	dec := m.Decision(snap)
+	if len(dec) != 1 || dec[0].Endpoint != "192.168.1.50:51821" {
+		t.Fatalf("same-LAN candidate must be probed first, got %+v", dec)
+	}
+	// probe round fails -> rotation falls through to public
+	m.Update(snap, nil, t0.Add(46*time.Second))
+	m.Update(snap, nil, t0.Add(107*time.Second))
+	dec = m.Decision(snap)
+	if len(dec) != 1 || dec[0].Endpoint != "1.2.3.4:51820" {
+		t.Fatalf("after LAN failure the public candidate should be probed, got %+v", dec)
+	}
+
+	// a LAN candidate on a DIFFERENT subnet does not jump the queue
+	snap.Peers[0].Endpoints[1].Host = "192.168.9.50"
+	m2 := direct.NewManager()
+	m2.SetLocalNetworks([]*net.IPNet{lanNet})
+	m2.Update(snap, nil, t0)
+	dec = m2.Decision(snap)
+	if len(dec) != 1 || dec[0].Endpoint != "1.2.3.4:51820" {
+		t.Fatalf("foreign-subnet LAN candidate must not preempt public, got %+v", dec)
 	}
 }
 

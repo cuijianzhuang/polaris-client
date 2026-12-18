@@ -255,6 +255,7 @@ func (r *inboundRunner) directTicker(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		r.mgr.SetLocalNetworks(direct.LocalNetworks())
 		if r.mgr.Update(snap, ages, time.Now()) {
 			if err := r.renderAndApply(snap); err != nil {
 				r.d.log.Printf("inbound %s: direct re-apply: %v", r.inbound.Tag, err)
