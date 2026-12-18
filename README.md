@@ -27,7 +27,14 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH；
   两处都没有时 daemon 自动下载钉版 v1.13.5 官方 Release 并按官方
   SHA-256 校验后落 `bin/`），并设置/还原操作系统代理（Windows 注册表、macOS
-  networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
+  networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。
+- **代理 TUN 模式（PX1）**：`polaris-client proxy mode tun|system` 切换
+  （标记文件、daemon 实时生效）。TUN 模式用 sing-box 的 tun 入站
+  （polaris-proxy、auto_route、gvisor 栈）接管全局流量，不动系统代理
+  设置；协调器防回环：组网池、hub 端点 IP 与面板 IP 全部写入
+  route_exclude_address，隧道端点永远走物理网络；DNS 经 route 规则
+  hijack 进隧道。需要 daemon 以管理员/root 运行。生成的配置已用真实
+  sing-box 1.13.5 `check` 验证（含系统代理模式配置）。
 - **命令**：`register / login / status / daemon / connect / disconnect /
   reregister / logout / proxy / panel-url / node / version`。
 - **节点选择**：默认自动——加入的每个组网入站（节点）都建隧道；
@@ -65,8 +72,8 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 未做（如实）：
 
 - NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
-- PX1（代理 TUN 模式）、RD（远程桌面模块）、托盘与主窗口 UI、
-  自动更新与安装包分发：按统一规划的路线图在后续批次。
+- RD（远程桌面模块）、托盘与主窗口 UI、自动更新消费端与安装包分发：
+  按统一规划的路线图在后续批次。
 - Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
 
 ## 构建与使用

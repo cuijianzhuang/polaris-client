@@ -84,6 +84,94 @@ func PrepareConfig(raw []byte) ([]byte, error) {
 	return out, nil
 }
 
+// TUNOptions configures the PX1 tun inbound.
+type TUNOptions struct {
+	// Exclude lists CIDRs/IPs that must never enter the proxy TUN:
+	// mesh pools, hub endpoints and the panel address — the
+	// network-coordinator anti-loop rule from the client plan.
+	Exclude []string
+}
+
+// PrepareConfigTUN rewrites a subscription config for PX1 TUN
+// mode: it drops our own system-proxy inbound, adds a sing-box
+// tun inbound with auto_route, and (when the config carries a dns
+// section) a DNS hijack rule so name resolution follows the
+// tunnel. Idempotent: re-preparing a prepared config yields the
+// same single tun inbound.
+func PrepareConfigTUN(raw []byte, opts TUNOptions) ([]byte, error) {
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, fmt.Errorf("subscription is not a sing-box JSON config: %w", err)
+	}
+	if _, ok := cfg["outbounds"]; !ok {
+		return nil, fmt.Errorf("subscription config has no outbounds; not a usable sing-box config")
+	}
+	var inbounds []any
+	for _, ib := range cfg["inbounds"].([]any) {
+		m, _ := ib.(map[string]any)
+		if m == nil {
+			continue
+		}
+		if m["tag"] == "polaris-tun" || m["tag"] == "polaris-in" {
+			continue // ours: re-added below (tun) or dropped (mixed)
+		}
+		inbounds = append(inbounds, ib)
+	}
+	tun := map[string]any{
+		"type":           "tun",
+		"tag":            "polaris-tun",
+		"interface_name": "polaris-proxy",
+		"address":        []string{"172.19.0.1/30"},
+		"mtu":            1280,
+		"auto_route":     true,
+		"strict_route":   false,
+		"stack":          "gvisor",
+	}
+	if len(opts.Exclude) > 0 {
+		ex := make([]any, len(opts.Exclude))
+		for i, e := range opts.Exclude {
+			ex[i] = e
+		}
+		tun["route_exclude_address"] = ex
+	}
+	inbounds = append(inbounds, tun)
+	cfg["inbounds"] = inbounds
+	// Route actions (sing-box >= 1.13 removed the legacy inbound
+	// sniff field): sniffing and DNS hijack are route rules now.
+	route, _ := cfg["route"].(map[string]any)
+	if route == nil {
+		route = map[string]any{}
+		cfg["route"] = route
+	}
+	var rules []any
+	hasSniff, hasHijack := false, false
+	for _, rl := range route["rules"].([]any) {
+		m, _ := rl.(map[string]any)
+		if m != nil {
+			if m["action"] == "sniff" {
+				hasSniff = true
+			}
+			if m["action"] == "hijack-dns" {
+				hasHijack = true
+			}
+		}
+		rules = append(rules, rl)
+	}
+	var head []any
+	if !hasSniff {
+		head = append(head, map[string]any{"action": "sniff"})
+	}
+	if _, hasDNS := cfg["dns"]; hasDNS && !hasHijack {
+		head = append(head, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+	}
+	route["rules"] = append(head, rules...)
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FindSingBox locates the external sing-box binary: explicit path,
 // then <dir>/bin/sing-box[.exe], then PATH.
 func FindSingBox(dir, explicit string) (string, error) {
@@ -116,6 +204,18 @@ type Runner struct {
 	// device-token subscription endpoint). When nil, the plain
 	// subscription URL passed to RunOnce/Supervise is fetched.
 	Fetch func(ctx context.Context) ([]byte, error)
+	// Mode reports "system" (PX0) or "tun" (PX1); nil = system.
+	Mode func() string
+	// Exclusions lists CIDRs/IPs kept out of the proxy TUN in tun
+	// mode (mesh pools, hub and panel endpoints).
+	Exclusions func() []string
+}
+
+func (r *Runner) mode() string {
+	if r.Mode != nil && r.Mode() == "tun" {
+		return "tun"
+	}
+	return "system"
 }
 
 // RunOnce fetches, prepares and runs sing-box until it exits.
@@ -130,7 +230,17 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 	if err != nil {
 		return err
 	}
-	prepared, err := PrepareConfig(raw)
+	mode := r.mode()
+	var prepared []byte
+	if mode == "tun" {
+		var ex []string
+		if r.Exclusions != nil {
+			ex = r.Exclusions()
+		}
+		prepared, err = PrepareConfigTUN(raw, TUNOptions{Exclude: ex})
+	} else {
+		prepared, err = PrepareConfig(raw)
+	}
 	if err != nil {
 		return err
 	}
@@ -144,7 +254,11 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start sing-box: %w", err)
 	}
-	r.logf("proxy: sing-box running (pid %d), system proxy target 127.0.0.1:%d", cmd.Process.Pid, LocalPort)
+	if mode == "tun" {
+		r.logf("proxy: sing-box running (pid %d), TUN mode (interface polaris-proxy)", cmd.Process.Pid)
+	} else {
+		r.logf("proxy: sing-box running (pid %d), system proxy target 127.0.0.1:%d", cmd.Process.Pid, LocalPort)
+	}
 	return cmd.Wait()
 }
 
