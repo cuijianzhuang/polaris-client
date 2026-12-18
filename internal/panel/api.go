@@ -225,6 +225,56 @@ func (c *Client) Subscription(ctx context.Context) ([]byte, error) {
 	return raw, nil
 }
 
+// UpdateAsset is one downloadable client build from the update
+// feed (panel client-distribution, C3 server side).
+type UpdateAsset struct {
+	OS     string `json:"os"`
+	Arch   string `json:"arch"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// UpdateFeed is the panel's current client release, if any.
+type UpdateFeed struct {
+	Version    string        `json:"version"`
+	ReleasedAt string        `json:"releasedAt"`
+	Assets     []UpdateAsset `json:"assets"`
+}
+
+// ClientUpdate fetches the update feed. A nil feed (and nil
+// error) means the panel has no release info (204: distribution
+// off or never synced) — not an error.
+func (c *Client) ClientUpdate(ctx context.Context) (*UpdateFeed, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/wg-client/client-update", nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode/100 != 2 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("panel client-update: %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	var feed UpdateFeed
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&feed); err != nil {
+		return nil, err
+	}
+	return &feed, nil
+}
+
 // Inbounds lists the mesh inbounds this device may join.
 func (c *Client) Inbounds(ctx context.Context) (*InboundsResponse, error) {
 	var out InboundsResponse

@@ -12,6 +12,9 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +24,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
+	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
@@ -29,7 +33,10 @@ type Daemon struct {
 	Dir    string
 	State  *store.State
 	Client *panel.Client
-	log    *log.Logger
+	// Version is the running client's version (set by main); the
+	// update watcher compares it against the panel feed.
+	Version string
+	log     *log.Logger
 }
 
 // New builds a daemon from a state directory.
@@ -56,6 +63,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// the fallback.
 	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
+		go d.watchUpdates(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
 	if err != nil {
@@ -155,6 +163,46 @@ func (d *Daemon) runProxy(ctx context.Context) {
 	}
 }
 
+// watchUpdates polls the panel's client-update feed and logs a
+// one-line notice once per newer version. It never installs on
+// its own — updating is an explicit `polaris-client update`.
+func (d *Daemon) watchUpdates(ctx context.Context) {
+	if d.Version == "" || d.Version == "dev" {
+		return
+	}
+	seenPath := filepath.Join(d.Dir, "update-seen")
+	check := func() {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		feed, err := d.Client.ClientUpdate(cctx)
+		if err != nil || feed == nil {
+			return
+		}
+		if selfupdate.Available(d.Version, feed) == nil {
+			return
+		}
+		if raw, err := os.ReadFile(seenPath); err == nil && strings.TrimSpace(string(raw)) == feed.Version {
+			return
+		}
+		d.log.Printf("update: polaris-client %s is available (running %s) — run: polaris-client update", feed.Version, d.Version)
+		_ = os.WriteFile(seenPath, []byte(feed.Version), 0o600)
+	}
+	if !sleepCtx(ctx, 5*time.Minute) {
+		return
+	}
+	check()
+	t := time.NewTicker(6 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			check()
+		}
+	}
+}
+
 // proxyExclusions builds the anti-loop exclusion set for the
 // proxy TUN: mesh pools, hub endpoint IPs and panel IPs must
 // never be routed into the proxy tunnel (client plan stage B:
@@ -209,6 +257,7 @@ func resolveHostIPs(host string) []string {
 		}
 	}
 	return out
+
 }
 
 // fetchSubscription is the proxy module's subscription source: the
