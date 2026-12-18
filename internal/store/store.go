@@ -217,6 +217,32 @@ func ReadMeshStatus(dir, inboundID string) (MeshStatus, bool) {
 	return st, true
 }
 
+// Proxy mode marker: "system" (PX0, default) or "tun" (PX1).
+// A marker file like the node preference, so the daemon picks
+// changes up live.
+func ProxyModePath(dir string) string { return filepath.Join(dir, "proxy-mode") }
+
+func ProxyMode(dir string) string {
+	raw, err := os.ReadFile(ProxyModePath(dir))
+	if err != nil {
+		return "system"
+	}
+	if strings.TrimSpace(string(raw)) == "tun" {
+		return "tun"
+	}
+	return "system"
+}
+
+func SetProxyMode(dir, mode string) error {
+	if mode != "tun" && mode != "system" {
+		return fmt.Errorf("proxy mode must be system or tun")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(ProxyModePath(dir), []byte(mode), 0o600)
+}
+
 func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
 
 // Suspended reports whether the user asked to disconnect.

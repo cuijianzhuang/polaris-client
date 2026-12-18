@@ -475,16 +475,20 @@ func cmdReregister(args []string) error {
 
 func cmdProxy(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: polaris-client proxy set-url <url> | clear-url | status [--config-dir <dir>]")
+		return fmt.Errorf("usage: polaris-client proxy set-url <url> | clear-url | mode [system|tun] | status [--config-dir <dir>]")
 	}
 	sub := args[0]
 	rest := args[1:]
-	var url string
+	var url, modeVal string
 	if sub == "set-url" {
 		if len(rest) < 1 {
 			return fmt.Errorf("usage: polaris-client proxy set-url <url> [--config-dir <dir>]")
 		}
 		url = rest[0]
+		rest = rest[1:]
+	}
+	if sub == "mode" && len(rest) >= 1 {
+		modeVal = rest[0]
 		rest = rest[1:]
 	}
 	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
@@ -509,7 +513,21 @@ func cmdProxy(args []string) error {
 		}
 		fmt.Println("proxy subscription cleared")
 		return nil
+	case "mode":
+		if modeVal == "" {
+			fmt.Printf("proxy mode: %s (switch with: polaris-client proxy mode system|tun)\n", store.ProxyMode(dir))
+			return nil
+		}
+		if err := store.SetProxyMode(dir, modeVal); err != nil {
+			return err
+		}
+		fmt.Printf("proxy mode set to %s; the daemon applies it live\n", modeVal)
+		if modeVal == "tun" {
+			fmt.Println("note: TUN mode needs the daemon running with admin/root privileges and does not touch the OS system-proxy setting")
+		}
+		return nil
 	case "status":
+		fmt.Printf("proxy mode: %s\n", store.ProxyMode(dir))
 		if st.SubURL == "" {
 			fmt.Println("proxy: not configured")
 			return nil
