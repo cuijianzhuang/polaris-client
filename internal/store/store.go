@@ -146,6 +146,77 @@ func Save(dir string, st *State) error {
 
 // SuspendedPath marks the user-requested disconnect state; the daemon
 // tears tunnels down while it exists.
+// Node preference: the user may pin mesh/remote traffic to one
+// inbound (node) instead of running all of them. Stored as a
+// marker file like the suspend flag, so a running daemon picks
+// changes up without a restart. Empty = automatic (all inbounds).
+func PreferredInboundPath(dir string) string { return filepath.Join(dir, "preferred-inbound") }
+
+func PreferredInbound(dir string) string {
+	raw, err := os.ReadFile(PreferredInboundPath(dir))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func SetPreferredInbound(dir, inboundID string) error {
+	if inboundID == "" {
+		err := os.Remove(PreferredInboundPath(dir))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(PreferredInboundPath(dir), []byte(inboundID), 0o600)
+}
+
+// InboundSelected is the daemon-side gate: with no preference
+// every inbound runs; with one, only it does.
+func InboundSelected(inboundID, pref string) bool {
+	return pref == "" || pref == inboundID
+}
+
+// MeshStatus is the daemon's per-inbound live report, written to
+// mesh-status-<inboundID>.json for the CLI to display.
+type MeshStatus struct {
+	InboundID       string `json:"inboundId"`
+	Tag             string `json:"tag"`
+	Up              bool   `json:"up"`
+	HubRTTMillis    int64  `json:"hubRttMillis,omitempty"`
+	LastHandshakeAt int64  `json:"lastHandshakeAt,omitempty"` // unix seconds, hub peer
+	Peers           int    `json:"peers"`
+	DirectPeers     int    `json:"directPeers"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
+func MeshStatusPath(dir, inboundID string) string {
+	return filepath.Join(dir, "mesh-status-"+inboundID+".json")
+}
+
+func WriteMeshStatus(dir string, st MeshStatus) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(MeshStatusPath(dir, st.InboundID), raw, 0o600)
+}
+
+func ReadMeshStatus(dir, inboundID string) (MeshStatus, bool) {
+	raw, err := os.ReadFile(MeshStatusPath(dir, inboundID))
+	if err != nil {
+		return MeshStatus{}, false
+	}
+	var st MeshStatus
+	if json.Unmarshal(raw, &st) != nil {
+		return MeshStatus{}, false
+	}
+	return st, true
+}
+
 func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
 
 // Suspended reports whether the user asked to disconnect.
