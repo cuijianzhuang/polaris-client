@@ -1,0 +1,29 @@
+# nfpm config for the Linux .deb/.rpm packages WITH the desktop app
+# (amd64 only: the Wails app is built on the native runner; arm64
+# packages use nfpm.yaml and stay CLI-only for now). The release
+# workflow stages both binaries plus the .desktop entry at ./stage/
+# and sets VERSION (without the leading v) and ARCH per package.
+name: polaris-client
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: cuijianzhuang
+description: |
+  Polaris unified client: WireGuard mesh, sing-box proxy and
+  remote desktop in one daemon, managed by a Polaris panel.
+  This package also ships the desktop app (polaris-app).
+homepage: https://github.com/cuijianzhuang/polaris-client
+license: AGPL-3.0
+contents:
+  - src: ./stage/polaris-client
+    dst: /usr/bin/polaris-client
+    file_info:
+      mode: 0755
+  - src: ./stage/polaris-app
+    dst: /usr/bin/polaris-app
+    file_info:
+      mode: 0755
+  - src: ./stage/polaris-client.desktop
+    dst: /usr/share/applications/polaris-client.desktop
+  - src: ./stage/README.md
+    dst: /usr/share/doc/polaris-client/README.md
