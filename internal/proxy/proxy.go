@@ -112,11 +112,21 @@ type Runner struct {
 	Bin       string
 	ConfigDir string // state dir; config written to ConfigDir/sing-box.json
 	Logf      func(format string, args ...any)
+	// Fetch overrides the subscription source (e.g. the panel's
+	// device-token subscription endpoint). When nil, the plain
+	// subscription URL passed to RunOnce/Supervise is fetched.
+	Fetch func(ctx context.Context) ([]byte, error)
 }
 
 // RunOnce fetches, prepares and runs sing-box until it exits.
 func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
-	raw, err := FetchSubscription(ctx, subURL)
+	var raw []byte
+	var err error
+	if r.Fetch != nil {
+		raw, err = r.Fetch(ctx)
+	} else {
+		raw, err = FetchSubscription(ctx, subURL)
+	}
 	if err != nil {
 		return err
 	}

@@ -14,9 +14,11 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/cuijianzhuang/polaris-client/internal/daemon"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
@@ -36,7 +38,7 @@ func main() {
 	case "register":
 		err = cmdRegister(os.Args[2:])
 	case "login":
-		err = cmdLogin()
+		err = cmdLogin(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
 	case "daemon":
@@ -135,12 +137,17 @@ func cmdRegister(args []string) error {
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
-	st.PanelURL = *panelURL
+	return saveEnrollment(dir, st, *panelURL, resp, kp, psk, *name, fp)
+}
+
+// saveEnrollment persists a successful register/auth-exchange.
+func saveEnrollment(dir string, st *store.State, panelURL string, resp *panel.RegisterResponse, kp identity.KeyPair, psk, name, fp string) error {
+	st.PanelURL = panelURL
 	st.DeviceToken = resp.DeviceToken
 	st.UserID = resp.UserID
 	st.Username = resp.Username
 	st.DeviceID = resp.DeviceID
-	st.DeviceName = *name
+	st.DeviceName = name
 	st.PrivateKey = kp.PrivateKey
 	st.PublicKey = kp.PublicKey
 	st.PSK = psk
@@ -154,10 +161,63 @@ func cmdRegister(args []string) error {
 	return nil
 }
 
-func cmdLogin() error {
-	fmt.Fprintln(os.Stderr, "browser sign-in is not available yet: the panel does not expose the authorization-code endpoint the flow needs (design remote-desktop §4). Use `polaris-client register` with a registration code for now.")
-	os.Exit(2)
-	return nil
+func cmdLogin(args []string) error {
+	fs := flag.NewFlagSet("login", flag.ExitOnError)
+	panelURL := fs.String("panel", "", "panel base URL")
+	name := fs.String("name", "", "device name (default: hostname)")
+	paste := fs.Bool("paste", false, "do not open a browser; print the URL and read the code from stdin")
+	timeout := fs.Duration("timeout", 5*time.Minute, "how long to wait for browser approval")
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	if *panelURL == "" {
+		return fmt.Errorf("--panel is required")
+	}
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if *name == "" {
+		*name, _ = os.Hostname()
+	}
+	kp, err := identity.GenerateKeyPair()
+	if err != nil {
+		return err
+	}
+	psk, err := identity.GeneratePSK()
+	if err != nil {
+		return err
+	}
+	fp, err := identity.Fingerprint(kp.PublicKey)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	var code string
+	if *paste {
+		u := login.AuthorizeURL(*panelURL, *name, runtime.GOOS, kp.PublicKey, "", "")
+		fmt.Printf("Open this URL in your browser, approve the device (check fingerprint %s), then paste the authorization code:\n%s\n> ", fp, u)
+		if _, err := fmt.Scanln(&code); err != nil || code == "" {
+			return fmt.Errorf("read authorization code: %v", err)
+		}
+	} else {
+		fmt.Printf("Opening the panel authorization page — approve the device (check fingerprint %s)…\n", fp)
+		code, err = login.Flow(ctx, *panelURL, *name, runtime.GOOS, kp.PublicKey, *timeout)
+		if err != nil {
+			return err
+		}
+	}
+	cli := panel.New(*panelURL, "")
+	resp, err := cli.AuthExchange(ctx, panel.RegisterRequest{
+		Code:         code,
+		PublicKey:    kp.PublicKey,
+		PresharedKey: psk,
+		DeviceName:   *name,
+		Platform:     runtime.GOOS,
+	})
+	if err != nil {
+		return fmt.Errorf("exchange authorization code: %w", err)
+	}
+	return saveEnrollment(dir, st, *panelURL, resp, kp, psk, *name, fp)
 }
 
 func cmdStatus(args []string) error {

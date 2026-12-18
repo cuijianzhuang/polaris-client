@@ -47,8 +47,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return fmt.Errorf("not registered: run `polaris-client register` first")
 	}
 	// The proxy module is independent of mesh entitlement: start it
-	// even when this device has no inbounds.
-	if d.State.SubURL != "" {
+	// even when this device has no inbounds. A registered device can
+	// pull its subscription with the device token; a pasted URL is
+	// the fallback.
+	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
@@ -110,11 +112,30 @@ func (d *Daemon) runProxy(ctx context.Context) {
 		} else {
 			defer func() { _ = proxy.ApplySysProxy(false) }()
 		}
-		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf}
+		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf, Fetch: d.fetchSubscription}
 		r.Supervise(ctx, d.State.SubURL)
 		_ = proxy.ApplySysProxy(false)
 		return
 	}
+}
+
+// fetchSubscription is the proxy module's subscription source: the
+// panel's device-token endpoint first, the pasted URL as fallback.
+func (d *Daemon) fetchSubscription(ctx context.Context) ([]byte, error) {
+	if d.State.Registered() {
+		raw, err := d.Client.Subscription(ctx)
+		if err == nil {
+			return raw, nil
+		}
+		if errors.Is(err, panel.ErrRevoked) {
+			return nil, err
+		}
+		d.log.Printf("proxy: device-token subscription failed (%v); falling back to the pasted URL", err)
+	}
+	if d.State.SubURL == "" {
+		return nil, fmt.Errorf("no subscription source: register the device or set a subscription URL")
+	}
+	return proxy.FetchSubscription(ctx, d.State.SubURL)
 }
 
 type inboundRunner struct {

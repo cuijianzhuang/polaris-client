@@ -21,18 +21,23 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   运行）；macOS 用 utun + ifconfig/route（root 守护进程）。**Win/macOS
   数据面已实现但未经真机验证**，验收点是真机连通冒烟。DNS 下发已随配置
   保存，Linux/macOS 尚未写入系统解析器（Windows 经 netsh 设主 DNS）。
-- **代理模块（PX0，系统代理模式）**：`proxy set-url <订阅地址>` 后，
-  daemon 拉取 sing-box 订阅配置、补齐本地 mixed 入站（127.0.0.1:2080）、
+- **代理模块（PX0，系统代理模式）**：daemon 优先用设备令牌向面板拉
+  订阅（`GET /wg-client/subscription`，Polaris #724 起），失败才回退
+  `proxy set-url <订阅地址>` 手贴的地址；拉到配置后补齐本地 mixed 入站（127.0.0.1:2080）、
   以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH，
   本批不负责下载），并设置/还原操作系统代理（Windows 注册表、macOS
   networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
 - **命令**：`register / status / daemon / connect / disconnect /
   reregister / logout / proxy / version`。
 
+- **登录**：`login --panel <面板地址>` 走浏览器授权流——客户端唤起系统
+  浏览器打开面板授权页（登录态确认、核对公钥指纹），授权码经 loopback
+  回跳（带 state 校验）或 `--paste` 粘贴回到客户端，换设备令牌落盘。
+  账号密码从不经过客户端。需要面板包含授权流端点的版本（Polaris #724 起）；
+  登记码 `register` 仍保留为兜底。
+
 未做（如实）：
 
-- `login`（浏览器授权流）：面板侧还没有授权码端点（缺口在面板，
-  见 remote-desktop 设计 §4），命令会明确报错退出；先用登记码。
 - C2：NAT 探测、打洞直连与直连↔中继状态机（本批一律中继）。
 - PX1（代理 TUN 模式）、sing-box 二进制自动下载、RD（远程桌面模块）、
   托盘与主窗口 UI、自动更新与安装包分发：按统一规划的路线图在后续批次。
