@@ -102,11 +102,16 @@ func (d *Daemon) runProxy(ctx context.Context) {
 		}
 		bin, err := proxy.FindSingBox(d.Dir, "")
 		if err != nil {
-			d.log.Printf("proxy module idle: %v", err)
-			if !sleepCtx(ctx, 60*time.Second) {
-				return
+			d.log.Printf("proxy: sing-box not present, downloading pinned v%s…", proxy.SingBoxVersion)
+			bin, err = proxy.EnsureSingBox(ctx, d.Dir)
+			if err != nil {
+				d.log.Printf("proxy module idle: %v", err)
+				if !sleepCtx(ctx, 60*time.Second) {
+					return
+				}
+				continue
 			}
-			continue
+			d.log.Printf("proxy: sing-box v%s ready at %s", proxy.SingBoxVersion, bin)
 		}
 		if err := proxy.ApplySysProxy(true); err != nil {
 			d.log.Printf("proxy: set system proxy: %v", err)
