@@ -19,6 +19,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/direct"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
+	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
