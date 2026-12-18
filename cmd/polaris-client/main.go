@@ -23,6 +23,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
+	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
@@ -67,6 +68,8 @@ func main() {
 		err = cmdPanelURL(os.Args[2:])
 	case "node":
 		err = cmdNode(os.Args[2:])
+	case "update":
+		err = cmdUpdate(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -93,6 +96,7 @@ commands:
   logout      revoke the device token on the panel and locally
   proxy       proxy module (PX0): set-url <url> | clear-url | status
   panel-url   show or change the stored panel address (server migration)
+  update      check the panel feed and install a newer client (--check / --rollback)
   node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
@@ -413,6 +417,7 @@ func cmdDaemon(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	d := daemon.New(dir, st, log.Default())
+	d.Version = version
 	if err := d.Run(ctx); err != nil {
 		return err
 	}
@@ -542,6 +547,58 @@ func cmdProxy(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown proxy subcommand %q", sub)
+}
+
+func cmdUpdate(args []string) error {
+	fs := flag.NewFlagSet("update", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	checkOnly := fs.Bool("check", false, "only report whether an update is available")
+	rollback := fs.Bool("rollback", false, "restore the previous binary kept from the last update")
+	_ = fs.Parse(args)
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if *rollback {
+		if err := selfupdate.Rollback(exe); err != nil {
+			return err
+		}
+		fmt.Println("rolled back to the previous binary; restart the daemon to run it")
+		return nil
+	}
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	_ = dir
+	if st.DeviceToken == "" {
+		return fmt.Errorf("not enrolled; run register or login first (the update feed needs the device token)")
+	}
+	client := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	feed, err := client.ClientUpdate(ctx)
+	if err != nil {
+		return err
+	}
+	if feed == nil {
+		fmt.Println("the panel has no client release info (distribution off or never synced)")
+		return nil
+	}
+	asset := selfupdate.Available(version, feed)
+	if asset == nil {
+		fmt.Printf("polaris-client %s is up to date (panel offers %s)\n", version, feed.Version)
+		return nil
+	}
+	fmt.Printf("update available: %s (current %s, %s/%s, %.1f MiB)\n", feed.Version, version, asset.OS, asset.Arch, float64(asset.Size)/(1<<20))
+	if *checkOnly {
+		return nil
+	}
+	if err := selfupdate.Apply(ctx, asset, exe); err != nil {
+		return err
+	}
+	fmt.Printf("updated to %s; the previous binary is kept as %s.old — restart the daemon to run the new version\n", feed.Version, exe)
+	return nil
 }
 
 func cmdLogout(args []string) error {

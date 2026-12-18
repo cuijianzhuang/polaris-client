@@ -69,10 +69,17 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
   经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
+- **自动更新（消费端）**：`polaris-client update` 按面板更新 feed
+  （`GET /wg-client/client-update`，需面板开启客户端分发）检查新版：
+  按本机平台选资产、从面板下载、按 SHA-256 与大小双重校验后替换
+  本体（旧版留 `<exe>.old`，`update --rollback` 可回滚；`--check`
+  只报告）。daemon 每 6 小时查一次 feed、有新版时在日志里提示一次
+  （不自动安装）。面板返回 204（分发关/未同步）时视为无信息、不是错误。
+
 未做（如实）：
 
 - NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
-- RD（远程桌面模块）、托盘与主窗口 UI、自动更新消费端与安装包分发：
+- RD（远程桌面模块）、托盘与主窗口 UI、OpenVPN 接入与安装包分发：
   按统一规划的路线图在后续批次。
 - Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
 
