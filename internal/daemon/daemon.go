@@ -36,7 +36,7 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 	return &Daemon{
 		Dir:    dir,
 		State:  st,
-		Client: panel.New(st.PanelURL, st.DeviceToken),
+		Client: panel.New(store.EffectivePanelURL(st), st.DeviceToken),
 		log:    logger,
 	}
 }
