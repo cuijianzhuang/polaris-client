@@ -65,6 +65,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
 		go d.watchUpdates(ctx)
+		go d.syncDNS(ctx)
 		go d.runOVPN(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
@@ -165,6 +166,58 @@ func (d *Daemon) runProxy(ctx context.Context) {
 	}
 }
 
+// syncDNS keeps the OS resolver pointed at the mesh DNS servers
+// (macOS networksetup) while inbounds are joined, and restores
+// the previous setting on suspend/shutdown. No-op on platforms
+// without OS-level integration.
+func (d *Daemon) syncDNS(ctx context.Context) {
+	if !mesh.Supported() {
+		return
+	}
+	mgr := mesh.NewDNSManager()
+	defer func() { _ = mgr.Restore() }()
+	apply := func() {
+		if store.Suspended(d.Dir) {
+			_ = mgr.Restore()
+			return
+		}
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		resp, err := d.Client.Inbounds(cctx)
+		if err != nil {
+			return
+		}
+		seen := map[string]bool{}
+		var union []string
+		for _, in := range resp.Inbounds {
+			for _, s := range in.Hub.DNS {
+				if !seen[s] {
+					seen[s] = true
+					union = append(union, s)
+				}
+			}
+		}
+		if len(union) == 0 {
+			_ = mgr.Restore()
+			return
+		}
+		if err := mgr.Apply(union); err != nil {
+			d.log.Printf("dns: %v", err)
+		}
+	}
+	apply()
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			apply()
+		}
+	}
+}
+
 // runOVPN supervises the OpenVPN module: active whenever a
 // profile is stored and the client is not suspended.
 func (d *Daemon) runOVPN(ctx context.Context) {
@@ -221,6 +274,7 @@ func (d *Daemon) runOVPN(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+
 	}
 }
 
