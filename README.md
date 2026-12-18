@@ -69,6 +69,12 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
   经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
+- **OpenVPN 接入**：`polaris-client ovpn set-profile <file.ovpn>` 存入
+  用户中心签发的设备 profile 后，daemon 以外挂 openvpn 二进制监督连接
+  （bin/ 或 PATH，无自动下载；缺失时日志明确提示）；`ovpn set-auth`
+  存账密走 --auth-user-pass，remove 即断开。口径：OpenVPN 是组网的
+  第二承载（仅服务端中继，设备互访需入站开启客户端互访）；入站若开
+  了密码+TOTP，验证码 30 秒一变、无人值守请用纯证书 profile。
 - **自动更新（消费端）**：`polaris-client update` 按面板更新 feed
   （`GET /wg-client/client-update`，需面板开启客户端分发）检查新版：
   按本机平台选资产、从面板下载、按 SHA-256 与大小双重校验后替换
@@ -79,7 +85,7 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 未做（如实）：
 
 - NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
-- RD（远程桌面模块）、托盘与主窗口 UI、OpenVPN 接入与安装包分发：
+- RD（远程桌面模块）、托盘与主窗口 UI 与安装包分发：
   按统一规划的路线图在后续批次。
 - Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
 

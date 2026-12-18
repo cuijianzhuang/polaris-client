@@ -21,6 +21,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/daemon"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/login"
+	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
@@ -70,6 +71,8 @@ func main() {
 		err = cmdNode(os.Args[2:])
 	case "update":
 		err = cmdUpdate(os.Args[2:])
+	case "ovpn":
+		err = cmdOvpn(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -97,6 +100,7 @@ commands:
   proxy       proxy module (PX0): set-url <url> | clear-url | status
   panel-url   show or change the stored panel address (server migration)
   update      check the panel feed and install a newer client (--check / --rollback)
+  ovpn        OpenVPN access: set-profile <file> | set-auth | remove | status
   node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
@@ -599,6 +603,86 @@ func cmdUpdate(args []string) error {
 	}
 	fmt.Printf("updated to %s; the previous binary is kept as %s.old — restart the daemon to run the new version\n", feed.Version, exe)
 	return nil
+}
+
+func cmdOvpn(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: polaris-client ovpn set-profile <file.ovpn> | set-auth <user> <password> | clear-auth | remove | status [--config-dir <dir>]")
+	}
+	sub := args[0]
+	rest := args[1:]
+	var profileFile, authUser, authPass string
+	if sub == "set-profile" {
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: polaris-client ovpn set-profile <file.ovpn>")
+		}
+		profileFile = rest[0]
+		rest = rest[1:]
+	}
+	if sub == "set-auth" {
+		if len(rest) < 2 {
+			return fmt.Errorf("usage: polaris-client ovpn set-auth <user> <password>")
+		}
+		authUser, authPass = rest[0], rest[1]
+		rest = rest[2:]
+	}
+	fs := flag.NewFlagSet("ovpn", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(rest)
+	dir, _, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	profilePath := store.OVPNProfilePath(dir)
+	authPath := store.OVPNAuthPath(dir)
+	switch sub {
+	case "set-profile":
+		raw, err := os.ReadFile(profileFile)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(raw), "remote ") && !strings.Contains(string(raw), "client") {
+			return fmt.Errorf("%s does not look like an OpenVPN client profile (no remote/client directive)", profileFile)
+		}
+		if err := os.WriteFile(profilePath, raw, 0o600); err != nil {
+			return err
+		}
+		fmt.Println("OpenVPN profile saved; the daemon will connect with it (external openvpn binary, supervised)")
+		fmt.Println("note: if the inbound requires password+TOTP, the 6-digit code changes every 30s and cannot be automated — use a certificate-only profile for unattended use")
+		return nil
+	case "set-auth":
+		if err := os.WriteFile(authPath, []byte(authUser+"\n"+authPass+"\n"), 0o600); err != nil {
+			return err
+		}
+		fmt.Println("OpenVPN credentials saved (used via --auth-user-pass)")
+		return nil
+	case "clear-auth":
+		_ = os.Remove(authPath)
+		fmt.Println("OpenVPN credentials removed")
+		return nil
+	case "remove":
+		_ = os.Remove(profilePath)
+		_ = os.Remove(authPath)
+		fmt.Println("OpenVPN profile removed; the daemon will disconnect")
+		return nil
+	case "status":
+		if _, err := os.Stat(profilePath); err != nil {
+			fmt.Println("ovpn: no profile configured")
+			return nil
+		}
+		fmt.Println("ovpn: profile configured")
+		if _, err := os.Stat(authPath); err == nil {
+			fmt.Println("ovpn: credentials stored")
+		}
+		bin, err := ovpn.FindOpenVPN(dir)
+		if err != nil {
+			fmt.Printf("ovpn: %v\n", err)
+			return nil
+		}
+		fmt.Printf("ovpn: openvpn at %s\n", bin)
+		return nil
+	}
+	return fmt.Errorf("unknown ovpn subcommand %q", sub)
 }
 
 func cmdLogout(args []string) error {

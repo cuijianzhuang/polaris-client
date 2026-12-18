@@ -22,6 +22,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/direct"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
+	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
@@ -64,6 +65,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
 		go d.watchUpdates(ctx)
+		go d.runOVPN(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
 	if err != nil {
@@ -157,6 +159,65 @@ func (d *Daemon) runProxy(ctx context.Context) {
 		r.Supervise(subCtx, d.State.SubURL)
 		cancel()
 		_ = proxy.ApplySysProxy(false)
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// runOVPN supervises the OpenVPN module: active whenever a
+// profile is stored and the client is not suspended.
+func (d *Daemon) runOVPN(ctx context.Context) {
+	loggedMissing := false
+	for ctx.Err() == nil {
+		profile := store.OVPNProfilePath(d.Dir)
+		if store.Suspended(d.Dir) {
+			if !sleepCtx(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		if _, err := os.Stat(profile); err != nil {
+			if !sleepCtx(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		bin, err := ovpn.FindOpenVPN(d.Dir)
+		if err != nil {
+			if !loggedMissing {
+				d.log.Printf("ovpn module idle: %v", err)
+				loggedMissing = true
+			}
+			if !sleepCtx(ctx, 60*time.Second) {
+				return
+			}
+			continue
+		}
+		loggedMissing = false
+		subCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			t := time.NewTicker(3 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-subCtx.Done():
+					return
+				case <-t.C:
+					if store.Suspended(d.Dir) {
+						cancel()
+						return
+					}
+					if _, err := os.Stat(profile); err != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		r := &ovpn.Runner{Bin: bin, ProfilePath: profile, AuthPath: store.OVPNAuthPath(d.Dir), Logf: d.log.Printf}
+		r.Supervise(subCtx)
+		cancel()
 		if ctx.Err() != nil {
 			return
 		}
