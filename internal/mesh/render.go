@@ -34,10 +34,31 @@ func ListenPortFor(index int) int { return 51820 + index }
 // ifaceName keeps interface names short and stable per inbound.
 func ifaceName(index int) string { return fmt.Sprintf("pcwg%d", index) }
 
+// DirectPeer is one peer the direct state machine currently routes
+// away from the hub (batch C2). Address is the peer's tunnel IP;
+// Subnets is non-empty only in the Direct phase (probing peers own
+// just the /32 — WireGuard's longest-prefix match lets it win over
+// the hub's pool route, so the hub config needs no surgery for the
+// /32 itself; promoted subnets, being same-length prefixes, ARE
+// removed from the hub peer).
+type DirectPeer struct {
+	DeviceID  string
+	PublicKey string
+	PSK       string
+	Endpoint  string
+	Address   string
+	Subnets   []string
+}
+
 // Render builds the relay-mode tunnel config from a peers snapshot.
 // ownPSK is this device's hub preshared key (kept locally, never in
 // the snapshot).
 func Render(index int, snap *panel.PeersSnapshot, privateKey, ownPSK string) (*TunnelConfig, error) {
+	return RenderDirect(index, snap, privateKey, ownPSK, nil)
+}
+
+// RenderDirect is Render plus C2 direct peers.
+func RenderDirect(index int, snap *panel.PeersSnapshot, privateKey, ownPSK string, directs []DirectPeer) (*TunnelConfig, error) {
 	privHex, err := identity.KeyToHex(privateKey)
 	if err != nil {
 		return nil, fmt.Errorf("private key: %w", err)
@@ -51,6 +72,23 @@ func Render(index int, snap *panel.PeersSnapshot, privateKey, ownPSK string) (*T
 		return nil, fmt.Errorf("preshared key: %w", err)
 	}
 	allowed := allowedIPs(snap)
+	// Subnets promoted to a direct peer leave the hub peer's set
+	// (same prefix length on two peers would be ambiguous).
+	promoted := map[string]bool{}
+	for _, dp := range directs {
+		for _, s := range dp.Subnets {
+			promoted[s] = true
+		}
+	}
+	if len(promoted) > 0 {
+		kept := allowed[:0]
+		for _, cidr := range allowed {
+			if !promoted[cidr] {
+				kept = append(kept, cidr)
+			}
+		}
+		allowed = kept
+	}
 	port := ListenPortFor(index)
 
 	var u strings.Builder
@@ -63,6 +101,24 @@ func Render(index int, snap *panel.PeersSnapshot, privateKey, ownPSK string) (*T
 	u.WriteString("persistent_keepalive_interval=25\n")
 	for _, cidr := range allowed {
 		fmt.Fprintf(&u, "allowed_ip=%s\n", cidr)
+	}
+	for _, dp := range directs {
+		pubHex, err := identity.KeyToHex(dp.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("direct peer %s public key: %w", dp.DeviceID, err)
+		}
+		pskHex, err := identity.KeyToHex(dp.PSK)
+		if err != nil {
+			return nil, fmt.Errorf("direct peer %s preshared key: %w", dp.DeviceID, err)
+		}
+		fmt.Fprintf(&u, "public_key=%s\n", pubHex)
+		fmt.Fprintf(&u, "preshared_key=%s\n", pskHex)
+		fmt.Fprintf(&u, "endpoint=%s\n", dp.Endpoint)
+		u.WriteString("persistent_keepalive_interval=25\n")
+		fmt.Fprintf(&u, "allowed_ip=%s/32\n", dp.Address)
+		for _, s := range dp.Subnets {
+			fmt.Fprintf(&u, "allowed_ip=%s\n", s)
+		}
 	}
 
 	var c strings.Builder
@@ -82,6 +138,17 @@ func Render(index int, snap *panel.PeersSnapshot, privateKey, ownPSK string) (*T
 	fmt.Fprintf(&c, "Endpoint = %s\n", net.JoinHostPort(snap.Hub.Host, fmt.Sprint(snap.Hub.Port)))
 	fmt.Fprintf(&c, "AllowedIPs = %s\n", strings.Join(allowed, ", "))
 	c.WriteString("PersistentKeepalive = 25\n")
+	for _, dp := range directs {
+		c.WriteString("\n[Peer]\n")
+		fmt.Fprintf(&c, "# direct: %s\n", dp.DeviceID)
+		fmt.Fprintf(&c, "PublicKey = %s\n", dp.PublicKey)
+		fmt.Fprintf(&c, "PresharedKey = %s\n", dp.PSK)
+		fmt.Fprintf(&c, "Endpoint = %s\n", dp.Endpoint)
+		ips := []string{dp.Address + "/32"}
+		ips = append(ips, dp.Subnets...)
+		fmt.Fprintf(&c, "AllowedIPs = %s\n", strings.Join(ips, ", "))
+		c.WriteString("PersistentKeepalive = 25\n")
+	}
 
 	return &TunnelConfig{
 		InboundID: snap.InboundID,

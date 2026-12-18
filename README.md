@@ -29,6 +29,13 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
 - **命令**：`register / status / daemon / connect / disconnect /
   reregister / logout / proxy / version`。
+- **直连（C2）**：入站开启「允许直连」且面板下发了对端端点与点对点 PSK 时，
+  daemon 每 5 秒读设备握手时间驱动状态机：探测期只接管对端 /32（靠最长
+  前缀胜过 hub 的池路由）、握手持续新鲜 15 秒后升为直连并接管其宣告子网
+  （子网从 hub peer 摘除）、握手变旧（>60 秒）立即降级回中继，探测失败按
+  60→120→240→300 秒退避并轮换候选端点，三次失败标记「直连困难」（状态
+  日志可见，仍按上限退避重试）。端点集合变化即重置探测。NAT 类型不做
+  反射探测——以直连握手结果为准，面板侧仍报 unknown。未真机验证。
 
 - **登录**：`login --panel <面板地址>` 走浏览器授权流——客户端唤起系统
   浏览器打开面板授权页（登录态确认、核对公钥指纹），授权码经 loopback
@@ -38,7 +45,7 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 
 未做（如实）：
 
-- C2：NAT 探测、打洞直连与直连↔中继状态机（本批一律中继）。
+- NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
 - PX1（代理 TUN 模式）、sing-box 二进制自动下载、RD（远程桌面模块）、
   托盘与主窗口 UI、自动更新与安装包分发：按统一规划的路线图在后续批次。
 - Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。

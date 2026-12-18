@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cuijianzhuang/polaris-client/internal/direct"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
@@ -144,16 +145,21 @@ type inboundRunner struct {
 	inbound panel.Inbound
 	applier mesh.Applier
 	version int64
+
+	mu   sync.Mutex
+	snap *panel.PeersSnapshot
+	mgr  *direct.Manager
 }
 
 func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) error {
-	r := &inboundRunner{d: d, index: index, inbound: in}
+	r := &inboundRunner{d: d, index: index, inbound: in, mgr: direct.NewManager()}
 	defer func() {
 		if r.applier != nil {
 			_ = r.applier.Close()
 		}
 	}()
 	go r.reportEndpoints(ctx)
+	go r.directTicker(ctx)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
@@ -187,30 +193,75 @@ func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) er
 			}
 			continue
 		}
+		r.mu.Lock()
+		r.snap = snap
+		r.mu.Unlock()
 		if !snap.Changed && r.applier != nil {
 			continue
 		}
-		cfg, err := mesh.Render(index, snap, d.State.PrivateKey, d.State.PSK)
-		if err != nil {
-			d.log.Printf("inbound %s: render: %v", in.Tag, err)
-			continue
-		}
-		if r.applier == nil {
-			a, err := mesh.NewApplier(cfg)
-			if err != nil {
-				d.log.Printf("inbound %s: data plane unavailable: %v", in.Tag, err)
-				if !sleepCtx(ctx, 30*time.Second) {
-					return nil
-				}
-				continue
+		if err := r.renderAndApply(snap); err != nil {
+			d.log.Printf("inbound %s: %v", in.Tag, err)
+			if !sleepCtx(ctx, 5*time.Second) {
+				return nil
 			}
-			r.applier = a
-		}
-		if err := r.applier.Apply(cfg); err != nil {
-			d.log.Printf("inbound %s: apply: %v", in.Tag, err)
 			continue
 		}
-		d.log.Printf("inbound %s: tunnel %s up (self %s, %d peers via hub)", in.Tag, cfg.Name, snap.Self.Address, len(snap.Peers))
+		d.log.Printf("inbound %s: tunnel up (self %s, %d peers, %d direct)", in.Tag, snap.Self.Address, len(snap.Peers), len(r.mgr.Decision(snap)))
+	}
+}
+
+// renderAndApply renders the snapshot with the direct manager's
+// current decision and converges the interface onto it.
+func (r *inboundRunner) renderAndApply(snap *panel.PeersSnapshot) error {
+	cfg, err := mesh.RenderDirect(r.index, snap, r.d.State.PrivateKey, r.d.State.PSK, r.mgr.Decision(snap))
+	if err != nil {
+		return fmt.Errorf("render: %w", err)
+	}
+	if r.applier == nil {
+		a, err := mesh.NewApplier(cfg)
+		if err != nil {
+			return fmt.Errorf("data plane unavailable: %w", err)
+		}
+		r.applier = a
+	}
+	if err := r.applier.Apply(cfg); err != nil {
+		return fmt.Errorf("apply: %w", err)
+	}
+	return nil
+}
+
+// directTicker drives the C2 state machine: every 5 s it reads
+// handshake ages from the live device, advances the manager, and
+// re-applies when the routing decision changed.
+func (r *inboundRunner) directTicker(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if r.applier == nil || store.Suspended(r.d.Dir) {
+			continue
+		}
+		r.mu.Lock()
+		snap := r.snap
+		r.mu.Unlock()
+		if snap == nil || !snap.AllowDirect {
+			continue
+		}
+		ages, err := r.applier.Stats()
+		if err != nil {
+			continue
+		}
+		if r.mgr.Update(snap, ages, time.Now()) {
+			if err := r.renderAndApply(snap); err != nil {
+				r.d.log.Printf("inbound %s: direct re-apply: %v", r.inbound.Tag, err)
+			} else if hard := r.mgr.HardPeers(); len(hard) > 0 {
+				r.d.log.Printf("inbound %s: direct-hard peers (relay kept): %v", r.inbound.Tag, hard)
+			}
+		}
 	}
 }
 

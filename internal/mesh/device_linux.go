@@ -75,3 +75,11 @@ func (a *linuxApplier) Close() error {
 	a.dev.Close()
 	return nil
 }
+
+func (a *linuxApplier) Stats() (map[string]int64, error) {
+	dump, err := a.dev.IpcGet()
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandshakeAges(dump), nil
+}
