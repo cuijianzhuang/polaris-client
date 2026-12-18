@@ -176,7 +176,10 @@ jobs:
         run: |
           $ver = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${env:GITHUB_REF_NAME}" }
           wails build -clean -ldflags "-X main.version=$ver"
-          Compress-Archive build/bin/polaris-app.exe "../../polaris-app-$ver-windows-amd64.zip"
+          cd ../..
+          go build -trimpath -ldflags "-s -w -X main.version=$ver" -o polaris-tray.exe ./cmd/polaris-tray
+          Copy-Item cmd/polaris-app/build/bin/polaris-app.exe .
+          Compress-Archive polaris-app.exe, polaris-tray.exe "polaris-app-$ver-windows-amd64.zip"
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -198,7 +201,8 @@ jobs:
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.3
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
           wails build -clean -ldflags "-X main.version=${ver}"
-          cd build/bin && tar -czf "../../polaris-app-${ver}-macos-arm64.tar.gz" polaris-app.app
+          cd ../.. && go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o cmd/polaris-app/build/bin/polaris-app.app/Contents/MacOS/polaris-tray ./cmd/polaris-tray
+          cd cmd/polaris-app/build/bin && tar -czf "../../../polaris-app-${ver}-macos-arm64.tar.gz" polaris-app.app
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -220,7 +224,8 @@ jobs:
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.3
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
           wails build -clean -ldflags "-X main.version=${ver}"
-          tar -czf "../../polaris-app-${ver}-linux-amd64.tar.gz" -C build/bin polaris-app
+          cd ../.. && go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o cmd/polaris-app/build/bin/polaris-tray ./cmd/polaris-tray
+          tar -czf "polaris-app-${ver}-linux-amd64.tar.gz" -C cmd/polaris-app/build/bin polaris-app polaris-tray
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

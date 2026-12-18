@@ -3,6 +3,7 @@ module github.com/cuijianzhuang/polaris-client
 go 1.26.0
 
 require (
+	github.com/energye/systray v1.0.3
 	github.com/pion/rtp v1.8.23
 	github.com/pion/webrtc/v4 v4.1.6
 	github.com/vishvananda/netlink v1.3.1

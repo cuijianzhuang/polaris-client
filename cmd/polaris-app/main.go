@@ -29,12 +29,14 @@ func main() {
 		log.Fatal(err)
 	}
 	app := NewApp(appui.NewService(dir, version))
+	settings := appui.LoadSettings(dir)
 	err = wails.Run(&options.App{
-		Title:     "Polaris Client",
-		Width:     1080,
-		Height:    700,
-		MinWidth:  900,
-		MinHeight: 600,
+		Title:             "Polaris Client",
+		Width:             1080,
+		Height:            700,
+		MinWidth:          900,
+		MinHeight:         600,
+		HideWindowOnClose: settings.CloseToTray,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

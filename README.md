@@ -115,6 +115,10 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   退出登录；侧栏底部用户卡带用户菜单（账户详情/立即同步/检查
   更新/退出登录）；设置页含主题、关闭行为、更新与高级项。
   Release 另附 Windows zip、macOS .app、Linux tar.gz 三个桌面包。
+- **托盘 companion（polaris-tray）**：随桌面包同发的小进程（Wails v2
+  无托盘 API）：显示组网状态、暂停/恢复、远控请求计数，点击经
+  app-activate 文件唤起主窗口（未运行则拉起）；设置里「关闭窗口
+  时隐藏到托盘」由主应用启动时读取生效。
 
 未做（如实）：
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -20,7 +22,22 @@ type App struct {
 
 func NewApp(svc *appui.Service) *App { return &App{svc: svc} }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	// The tray companion asks us to come to the front by touching
+	// app-activate in the state dir.
+	go func() {
+		p := appui.ActivatePath(a.svc.Dir)
+		for {
+			time.Sleep(time.Second)
+			if _, err := os.Stat(p); err == nil {
+				_ = os.Remove(p)
+				runtime.WindowShow(ctx)
+				runtime.WindowUnminimise(ctx)
+			}
+		}
+	}()
+}
 
 func (a *App) Snapshot() appui.Snapshot { return a.svc.Snapshot() }
 
