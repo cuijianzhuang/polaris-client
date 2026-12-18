@@ -4,11 +4,13 @@ package appui
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
@@ -17,144 +19,316 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
+// Run starts the native desktop app (Apple-styled sidebar window +
+// tray), sharing the state directory with the daemon. It blocks
+// until the app quits.
+func Run(dir, version string) error {
+	a := app.NewWithID("com.cuijianzhuang.polaris-client")
+	a.Settings().SetTheme(newAppleTheme())
+	w := a.NewWindow("Polaris Client")
+	w.Resize(fyne.NewSize(980, 660))
+	u := &ui{dir: dir, version: version, app: a, win: w}
+	w.SetContent(u.buildUI())
+	w.SetCloseIntercept(func() { w.Hide() })
+	if desk, ok := a.(desktop.App); ok {
+		desk.SetSystemTrayMenu(fyne.NewMenu("Polaris Client",
+			fyne.NewMenuItem("打开主窗口", func() { w.Show() }),
+			fyne.NewMenuItem("暂停全部", func() { u.setSuspended(true) }),
+			fyne.NewMenuItem("恢复运行", func() { u.setSuspended(false) }),
+		))
+	}
+	go u.loop()
+	w.ShowAndRun()
+	return nil
+}
+
 type ui struct {
 	dir     string
 	version string
 	app     fyne.App
 	win     fyne.Window
 
-	headline   *widget.Label
-	suspendChk *widget.Check
-	meshBox    *fyne.Container
-	proxyInfo  *widget.Label
-	ovpnInfo   *widget.Label
-	hostsBox   *fyne.Container
-	pendBox    *fyne.Container
-	rdInfo     *widget.Label
+	pages   *fyne.Container
+	nav     []*navItem
+	navRD   *navItem
+	rdBadge *widget.Label
+	userLbl *widget.Label
+	devLbl  *widget.Label
+	suspSw  *switchWidget
 
-	snap Snapshot
+	heroTitle *widget.Label
+	heroSub   *widget.Label
+	heroStats *widget.Label
+	heroDot   *canvas.Circle
+	modMesh   *widget.Label
+	modProxy  *widget.Label
+	modOVPN   *widget.Label
+	devBox    *fyne.Container
+
+	meshBox  *fyne.Container
+	proxySeg *segmented
+	proxyInf *widget.Label
+
+	rdInfo   *widget.Label
+	pendBox  *fyne.Container
+	hostsBox *fyne.Container
+	allowSw  *switchWidget
+	consSeg  *segmented
+	rdStatus *widget.Label
+
+	acctInfo  *widget.Label
+	panelEnt  *widget.Entry
+	nameEnt   *widget.Entry
+	codeEnt   *widget.Entry
+	acctStat  *widget.Label
+	sessionMu chan struct{}
 }
 
-// Run builds and shows the main window and blocks until quit.
-func Run(dir, version string) {
-	a := app.NewWithID("com.cuijianzhuang.polaris-client")
-	u := &ui{dir: dir, version: version, app: a}
-	w := a.NewWindow("Polaris Client")
-	u.win = w
-	w.Resize(fyne.NewSize(920, 640))
-	w.SetIcon(theme.ComputerIcon())
+func (u *ui) buildUI() fyne.CanvasObject {
+	u.sessionMu = make(chan struct{}, 1)
+	u.sessionMu <- struct{}{}
 
-	u.headline = widget.NewLabel("…")
-	u.suspendChk = widget.NewCheck("暂停全部模块", func(on bool) {
-		if on {
-			_ = os.WriteFile(store.SuspendedPath(dir), []byte("1"), 0o600)
-		} else {
-			_ = os.Remove(store.SuspendedPath(dir))
+	// sidebar
+	logo := canvas.NewRectangle(colBlue)
+	logo.CornerRadius = 8
+	logoGlyph := canvas.NewText("✛", colWhite)
+	logoGlyph.TextSize = 16
+	logoGlyph.TextStyle = fyne.TextStyle{Bold: true}
+	logoBox := container.NewGridWrap(fyne.NewSize(30, 30), container.NewStack(logo, container.NewCenter(logoGlyph)))
+	brand := container.NewHBox(logoBox,
+		container.NewVBox(widget.NewLabelWithStyle("Polaris", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), widget.NewLabel("统一客户端")))
+	u.nav = nil
+	names := []string{"概览", "组网", "代理", "远程桌面", "账户"}
+	for i, n := range names {
+		idx := i
+		item := newNavItem(n, func() { u.showPage(idx) })
+		u.nav = append(u.nav, item)
+		if n == "远程桌面" {
+			u.navRD = item
 		}
+	}
+	navBox := container.NewVBox()
+	for _, it := range u.nav {
+		navBox.Add(it)
+	}
+	u.userLbl = widget.NewLabel("未登录")
+	u.devLbl = widget.NewLabel("")
+	u.suspSw = newSwitch(store.Suspended(u.dir), func(v bool) { u.setSuspended(v) })
+	userCard := cardBox(
+		container.NewHBox(u.userLbl),
+		u.devLbl,
+		container.NewHBox(widget.NewLabel("暂停全部模块"), u.suspSw),
+	)
+	side := container.NewBorder(
+		container.NewVBox(brand, widget.NewSeparator()),
+		userCard, nil, nil, navBox)
+	sideBg := canvas.NewRectangle(color.NRGBA{R: 0xf0, G: 0xf0, B: 0xf4, A: 0xff})
+	sidebar := container.NewStack(sideBg, container.NewPadded(side))
+	sidebar.Resize(fyne.NewSize(212, 660))
+
+	u.pages = container.NewStack(
+		u.buildOverview(), u.buildMeshPage(), u.buildProxyPage(), u.buildRDTab(), u.buildAccountTab(),
+	)
+	u.showPage(0)
+	u.refresh()
+	return container.NewBorder(nil, nil, sidebar, nil, u.pages)
+}
+
+func (u *ui) showPage(i int) {
+	for j, p := range u.pages.Objects {
+		if j == i {
+			p.Show()
+		} else {
+			p.Hide()
+		}
+	}
+	for j, n := range u.nav {
+		n.SetActive(j == i)
+	}
+	u.pages.Refresh()
+}
+
+func (u *ui) setSuspended(v bool) {
+	if v {
+		_ = os.WriteFile(store.SuspendedPath(u.dir), []byte("1"), 0o644)
+	} else {
+		_ = os.Remove(store.SuspendedPath(u.dir))
+	}
+	if u.suspSw != nil {
+		u.suspSw.SetChecked(v)
+	}
+}
+
+func pageHead(title, sub string) fyne.CanvasObject {
+	t := canvas.NewText(title, colText)
+	t.TextSize = 22
+	t.TextStyle = fyne.TextStyle{Bold: true}
+	s := widget.NewLabel(sub)
+	return container.NewVBox(t, s)
+}
+
+func (u *ui) buildOverview() fyne.CanvasObject {
+	u.heroTitle = widget.NewLabelWithStyle("组网状态", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	u.heroSub = widget.NewLabel("")
+	u.heroStats = widget.NewLabel("")
+	u.heroDot = canvas.NewCircle(colGrayDot)
+	hero := cardBox(
+		container.NewHBox(container.NewGridWrap(fyne.NewSize(12, 12), u.heroDot), u.heroTitle),
+		u.heroSub, u.heroStats,
+	)
+	u.modMesh = widget.NewLabel("")
+	u.modProxy = widget.NewLabel("")
+	u.modOVPN = widget.NewLabel("")
+	mods := container.NewGridWithColumns(3,
+		cardBox(widget.NewLabelWithStyle("组网", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), u.modMesh),
+		cardBox(widget.NewLabelWithStyle("代理", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), u.modProxy),
+		cardBox(widget.NewLabelWithStyle("OpenVPN", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), u.modOVPN),
+	)
+	u.devBox = container.NewVBox()
+	body := container.NewVBox(
+		pageHead("概览", "三模块状态总览"),
+		hero, mods,
+		sectionTitle("我的设备"),
+		cardBox(u.devBox),
+	)
+	return container.NewVScroll(container.NewPadded(body))
+}
+
+func (u *ui) buildMeshPage() fyne.CanvasObject {
+	u.meshBox = container.NewVBox()
+	body := container.NewVBox(
+		pageHead("组网", "WireGuard 节点与设备"),
+		cardBox(u.meshBox),
+		widget.NewLabel("节点选择：在某节点上点「切换到此节点」钉住，daemon 下一轮同步生效；自动 = 列表第一个可用节点。"),
+	)
+	return container.NewVScroll(container.NewPadded(body))
+}
+
+func (u *ui) buildProxyPage() fyne.CanvasObject {
+	sel := 0
+	if store.ProxyMode(u.dir) == "tun" {
+		sel = 1
+	}
+	u.proxySeg = newSegmented([]string{"系统代理", "TUN"}, sel, func(i int) {
+		mode := "system"
+		if i == 1 {
+			mode = "tun"
+		}
+		_ = store.SetProxyMode(u.dir, mode)
 		u.refresh()
 	})
-	top := container.NewBorder(nil, nil, nil, u.suspendChk, u.headline)
-
-	u.meshBox = container.NewVBox()
-	u.proxyInfo = widget.NewLabel("")
-	u.ovpnInfo = widget.NewLabel("")
-	overview := container.NewVBox(
-		sectionHeader("组网 (WireGuard)"), u.meshBox, widget.NewSeparator(),
-		sectionHeader("代理 (sing-box)"), u.proxyInfo, widget.NewSeparator(),
-		sectionHeader("OpenVPN"), u.ovpnInfo,
+	u.proxyInf = widget.NewLabel("")
+	body := container.NewVBox(
+		pageHead("代理", "sing-box · 模式切换后 daemon 自动重配"),
+		cardBox(container.NewHBox(widget.NewLabel("接管模式"), u.proxySeg), u.proxyInf),
+		widget.NewLabel("订阅在账户页登录后自动获取；TUN 与组网共存时协调器自动排除组网网段防回环。"),
 	)
-
-	meshTab := u.buildMeshTab()
-	proxyTab := u.buildProxyTab()
-	rdTab := u.buildRDTab()
-	accountTab := u.buildAccountTab()
-
-	tabs := container.NewAppTabs(
-		container.NewTabItem("概览", container.NewVScroll(overview)),
-		container.NewTabItem("组网", meshTab),
-		container.NewTabItem("代理", proxyTab),
-		container.NewTabItem("远程桌面", rdTab),
-		container.NewTabItem("账户", accountTab),
-	)
-	w.SetContent(container.NewBorder(top, nil, nil, nil, tabs))
-
-	// Tray: closing the window hides it; the tray menu is the
-	// way back, or the way out.
-	if desk, ok := a.(desktop.App); ok {
-		desk.SetSystemTrayIcon(theme.ComputerIcon())
-		desk.SetSystemTrayMenu(fyne.NewMenu("Polaris Client",
-			fyne.NewMenuItem("打开主窗口", func() { w.Show(); w.RequestFocus() }),
-			fyne.NewMenuItem("暂停/恢复", func() {
-				if store.Suspended(dir) {
-					_ = os.Remove(store.SuspendedPath(dir))
-				} else {
-					_ = os.WriteFile(store.SuspendedPath(dir), []byte("1"), 0o600)
-				}
-				u.refresh()
-			}),
-			fyne.NewMenuItem("退出", func() { a.Quit() }),
-		))
-		w.SetCloseIntercept(func() { w.Hide() })
-	}
-
-	u.refresh()
-	go u.loop()
-	w.ShowAndRun()
+	return container.NewVScroll(container.NewPadded(body))
 }
 
 func (u *ui) loop() {
-	fast := time.NewTicker(3 * time.Second)
-	slow := time.NewTicker(15 * time.Second)
-	defer fast.Stop()
-	defer slow.Stop()
+	tick := time.NewTicker(3 * time.Second)
+	hostTick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	defer hostTick.Stop()
+	u.refreshHosts()
 	for {
 		select {
-		case <-fast.C:
+		case <-tick.C:
 			u.refresh()
-		case <-slow.C:
+		case <-hostTick.C:
 			u.refreshHosts()
 		}
 	}
 }
 
-// refresh reloads local state and repaints. Panel calls live in
-// refreshHosts; this one is local-files only.
 func (u *ui) refresh() {
 	snap := LoadSnapshot(u.dir)
-	u.snap = snap
 	fyne.Do(func() {
 		if snap.Enrolled {
-			u.headline.SetText(fmt.Sprintf("%s · %s · %s", snap.Username, snap.DeviceName, snap.PanelURL))
+			u.userLbl.SetText(snap.Username)
+			u.devLbl.SetText(snap.DeviceName)
 		} else {
-			u.headline.SetText("尚未登记 — 到「账户」页登录或用登记码登记")
+			u.userLbl.SetText("未登录")
+			u.devLbl.SetText("去账户页登录")
 		}
-		u.suspendChk.SetChecked(snap.Suspended)
-		u.meshBox.Objects = nil
-		if len(snap.Mesh) == 0 {
-			u.meshBox.Add(widget.NewLabel("暂无入站状态（daemon 未运行或尚未加入组网）"))
-		}
-		for _, m := range snap.Mesh {
-			state := "未连接"
-			if m.Up {
-				state = fmt.Sprintf("已连接 · 对端 %d · 直连 %d · 握手 %s", m.Peers, m.DirectPeers, handshakeAgo(m.LastHandshakeAt))
+		// hero + module cards
+		up := 0
+		var first *store.MeshStatus
+		for i := range snap.Mesh {
+			if snap.Mesh[i].Up {
+				up++
+				if first == nil {
+					m := snap.Mesh[i]
+					first = &m
+				}
 			}
-			u.meshBox.Add(widget.NewLabel(fmt.Sprintf("%s — %s", m.Tag, state)))
 		}
-		u.meshBox.Refresh()
+		if first != nil {
+			u.heroDot.FillColor = colGreen
+			u.heroDot.Refresh()
+			u.heroTitle.SetText("组网已连接 · " + first.Tag)
+			u.heroSub.SetText(fmt.Sprintf("对端 %d · 直连 %d · 握手 %s", first.Peers, first.DirectPeers, handshakeAgo(first.LastHandshakeAt)))
+			if first.HubRTTMillis > 0 {
+				u.heroStats.SetText(fmt.Sprintf("中转延迟 %d ms", first.HubRTTMillis))
+			} else {
+				u.heroStats.SetText("")
+			}
+		} else {
+			u.heroDot.FillColor = colGrayDot
+			u.heroDot.Refresh()
+			u.heroTitle.SetText("组网未连接")
+			u.heroSub.SetText("等待 daemon 同步（先启动 polaris-client daemon）")
+			u.heroStats.SetText("")
+		}
+		u.modMesh.SetText(fmt.Sprintf("入站 %d · 已连接 %d", len(snap.Mesh), up))
 		mode := "系统代理"
 		if snap.ProxyMode == "tun" {
 			mode = "TUN"
 		}
-		sub := "未配置订阅（账户页登录后自动获取，或用 CLI 设置）"
 		if snap.ProxySet {
-			sub = "订阅已配置"
+			u.modProxy.SetText("模式：" + mode + " · 订阅已配置")
+		} else {
+			u.modProxy.SetText("模式：" + mode + " · 未配置订阅")
 		}
-		u.proxyInfo.SetText(fmt.Sprintf("模式：%s\n%s", mode, sub))
-		ovpn := "未配置 profile（用 CLI: polaris-client ovpn set-profile）"
 		if snap.OVPN {
-			ovpn = "profile 已配置，daemon 监督连接中"
+			u.modOVPN.SetText("profile 已配置，随组网状态自动连接")
+		} else {
+			u.modOVPN.SetText("未配置 profile（CLI: polaris-client ovpn set-profile）")
 		}
-		u.ovpnInfo.SetText(ovpn)
+		u.proxyInf.SetText("当前模式：" + mode)
+		// device rows
+		u.devBox.Objects = nil
+		if len(snap.Mesh) == 0 {
+			u.devBox.Add(widget.NewLabel("暂无组网状态（daemon 未运行或未登录）"))
+		}
+		for _, m := range snap.Mesh {
+			st := "未连接"
+			if m.Up {
+				st = "已连接"
+			}
+			u.devBox.Add(widget.NewLabel(fmt.Sprintf("%s — %s · 对端 %d · 直连 %d · 握手 %s", m.Tag, st, m.Peers, m.DirectPeers, handshakeAgo(m.LastHandshakeAt))))
+		}
+		u.devBox.Refresh()
+		// mesh page rows
+		u.meshBox.Objects = nil
+		pref := store.PreferredInbound(u.dir)
+		for _, m := range snap.Mesh {
+			mm := m
+			label := mm.Tag
+			if pref == mm.InboundID {
+				label += "（使用中）"
+			}
+			row := container.NewHBox(widget.NewLabel(label), widget.NewButton("切换到此节点", func() {
+				_ = store.SetPreferredInbound(u.dir, mm.InboundID)
+				u.refresh()
+			}))
+			u.meshBox.Add(row)
+		}
+		if len(snap.Mesh) == 0 {
+			u.meshBox.Add(widget.NewLabel("暂无入站"))
+		}
+		u.meshBox.Refresh()
 		u.refreshPending()
 		if u.win != nil && u.win.Content() != nil {
 			u.win.Content().Refresh()
@@ -162,70 +336,21 @@ func (u *ui) refresh() {
 	})
 }
 
-func sectionHeader(text string) *widget.Label {
-	return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-}
-
 func handshakeAgo(unix int64) string {
-	if unix == 0 {
+	if unix <= 0 {
 		return "—"
 	}
 	d := time.Since(time.Unix(unix, 0))
 	if d < 0 {
 		d = 0
 	}
-	return fmt.Sprintf("%ds 前", int(d.Seconds()))
-}
-
-func (u *ui) buildMeshTab() fyne.CanvasObject {
-	info := widget.NewLabel("节点选择决定组网/远控流量走哪个节点，默认自动（全部节点建隧道）。")
-	autoBtn := widget.NewButton("自动（推荐）", func() {
-		_ = os.Remove(store.PreferredInboundPath(u.dir))
-		u.refresh()
-	})
-	listBox := container.NewVBox()
-	refreshList := func() {
-		snap := LoadSnapshot(u.dir)
-		fyne.Do(func() {
-			listBox.Objects = nil
-			for _, m := range snap.Mesh {
-				m := m
-				label := m.Tag
-				if snap.Preferred == m.InboundID {
-					label += "（当前选择）"
-				}
-				btn := widget.NewButton(label, func() {
-					_ = store.SetPreferredInbound(u.dir, m.InboundID)
-					u.refresh()
-				})
-				listBox.Add(btn)
-			}
-			listBox.Refresh()
-		})
+	if d < time.Minute {
+		return fmt.Sprintf("%d 秒前", int(d.Seconds()))
 	}
-	go func() {
-		t := time.NewTicker(5 * time.Second)
-		defer t.Stop()
-		refreshList()
-		for range t.C {
-			refreshList()
-		}
-	}()
-	return container.NewVScroll(container.NewVBox(info, autoBtn, listBox))
+	if d < time.Hour {
+		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%d 小时前", int(d.Hours()))
 }
 
-func (u *ui) buildProxyTab() fyne.CanvasObject {
-	mode := widget.NewRadioGroup([]string{"system", "tun"}, func(s string) {
-		if s != "" {
-			_ = store.SetProxyMode(u.dir, s)
-			u.refresh()
-		}
-	})
-	mode.Selected = store.ProxyMode(u.dir)
-	modeLabel := map[string]string{"system": "系统代理模式（PX0）", "tun": "TUN 模式（PX1）"}
-	form := widget.NewForm(
-		widget.NewFormItem("代理模式", mode),
-	)
-	note := widget.NewLabel("切换实时生效（daemon 每 3 秒感知）。\n显示名：" + modeLabel[store.ProxyMode(u.dir)])
-	return container.NewVBox(form, note)
-}
+var _ = theme.GridIcon

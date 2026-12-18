@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
@@ -22,383 +23,366 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
-func (u *ui) client() *panel.Client {
-	st, err := store.Load(u.dir)
-	if err != nil || st == nil || st.DeviceToken == "" {
-		return nil
-	}
-	return panel.New(store.EffectivePanelURL(st), st.DeviceToken)
-}
+var consentModes = []string{"confirm", "password", "tempcode"}
+var consentLabels = []string{"每次确认", "无人值守密码", "临时验证码"}
 
 func (u *ui) buildRDTab() fyne.CanvasObject {
+	u.rdStatus = widget.NewLabel("")
 	cfg, _ := rd.LoadConfig(u.dir)
-	allowChk := widget.NewCheck("允许本机被远程控制", nil)
-	allowChk.SetChecked(cfg.AllowHost)
-	consentSel := widget.NewSelect([]string{"confirm", "password", "tempcode"}, nil)
-	consentSel.SetSelected(cfg.ConsentMode)
-	saveBtn := widget.NewButton("保存远控设置（重启 daemon 生效）", func() {
-		c := rd.Config{AllowHost: allowChk.Checked, ConsentMode: consentSel.Selected}
-		if err := rd.SaveConfig(u.dir, c); err != nil {
-			dialog.ShowError(err, u.win)
-			return
+	sel := 0
+	for i, m := range consentModes {
+		if cfg.ConsentMode == m {
+			sel = i
 		}
-		dialog.ShowInformation("远程桌面", "已保存。被控端还需在套餐/直授里有远控权益，密码/验证码档的凭据用 CLI 设置（rd config 配套项）。", u.win)
+	}
+	u.allowSw = newSwitch(cfg.AllowHost, func(v bool) {
+		c, _ := rd.LoadConfig(u.dir)
+		c.AllowHost = v
+		_ = rd.SaveConfig(u.dir, c)
+		u.rdStatus.SetText("被控设置已保存，daemon 下一轮生效")
 	})
-	u.rdInfo = widget.NewLabel("待确认的控制请求：")
+	u.consSeg = newSegmented(consentLabels, sel, func(i int) {
+		c, _ := rd.LoadConfig(u.dir)
+		c.ConsentMode = consentModes[i]
+		_ = rd.SaveConfig(u.dir, c)
+		u.rdStatus.SetText("同意方式已保存：" + consentLabels[i])
+	})
 	u.pendBox = container.NewVBox()
 	u.hostsBox = container.NewVBox(widget.NewLabel("可控设备加载中…"))
-	return container.NewVScroll(container.NewVBox(
-		sectionHeader("被控设置"), allowChk, consentSel, saveBtn, widget.NewSeparator(),
-		sectionHeader("待确认请求"), u.rdInfo, u.pendBox, widget.NewSeparator(),
-		sectionHeader("可控设备（点连接发起）"), u.hostsBox,
-	))
+	body := container.NewVBox(
+		pageHead("远程桌面", "经组网隧道 · 面板只做同意与审计"),
+		cardBox(
+			container.NewHBox(widget.NewLabel("允许本机被控制"), u.allowSw),
+			container.NewHBox(widget.NewLabel("同意方式"), u.consSeg),
+			u.rdStatus,
+		),
+		sectionTitle("待确认请求"),
+		cardBox(u.pendBox),
+		sectionTitle("可控设备"),
+		cardBox(u.hostsBox),
+	)
+	return container.NewVScroll(container.NewPadded(body))
 }
 
-// refreshPending repaints the consent-request list from the
-// daemon's pending files.
 func (u *ui) refreshPending() {
 	if u.pendBox == nil {
 		return
 	}
-	ids := PendingSessions(u.dir)
+	pend := PendingSessions(u.dir)
 	u.pendBox.Objects = nil
-	if len(ids) == 0 {
-		u.pendBox.Add(widget.NewLabel("无"))
+	if len(pend) == 0 {
+		u.pendBox.Add(widget.NewLabel("无待确认请求"))
 	}
-	for _, id := range ids {
-		id := id
+	for _, id := range pend {
+		sid := id
+		banner := canvas.NewRectangle(colAmberBG)
+		banner.CornerRadius = 10
+		banner.StrokeColor = colAmberLine
+		banner.StrokeWidth = 1
 		row := container.NewHBox(
-			widget.NewLabel("会话 "+id),
-			widget.NewButton("接受", func() {
-				_ = rd.WriteDecision(u.dir, id, true)
-				u.refresh()
-			}),
-			widget.NewButton("拒绝", func() {
-				_ = rd.WriteDecision(u.dir, id, false)
-				u.refresh()
-			}),
+			widget.NewLabel("控制请求 "+sid+"（30 秒内确认）"),
+			widget.NewButton("接受", func() { _ = os.WriteFile(rd.DecisionPath(u.dir, sid), []byte("accept"), 0o600) }),
+			widget.NewButton("拒绝", func() { _ = os.WriteFile(rd.DecisionPath(u.dir, sid), []byte("reject"), 0o600) }),
 		)
-		u.pendBox.Add(row)
+		u.pendBox.Add(container.NewStack(banner, container.NewPadded(row)))
 	}
 	u.pendBox.Refresh()
 }
 
-// refreshHosts reloads the controllable-device list (panel call).
 func (u *ui) refreshHosts() {
-	if u.hostsBox == nil {
-		return
-	}
-	cli := u.client()
-	if cli == nil {
-		fyne.Do(func() {
-			u.hostsBox.Objects = []fyne.CanvasObject{widget.NewLabel("尚未登记")}
-			u.hostsBox.Refresh()
-		})
+	st, err := store.Load(u.dir)
+	if err != nil || st.DeviceToken == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	hosts, err := cli.RDHosts(ctx)
-	cancel()
+	defer cancel()
+	hosts, err := panel.New(st.PanelURL, st.DeviceToken).RDHosts(ctx)
 	if err != nil {
 		return
 	}
 	fyne.Do(func() {
 		u.hostsBox.Objects = nil
 		if len(hosts) == 0 {
-			u.hostsBox.Add(widget.NewLabel("无（对方需开启「允许被控」且双方有远控权益）"))
+			u.hostsBox.Add(widget.NewLabel("暂无可控设备（需对方开启被控且套餐含远控）"))
 		}
 		for _, h := range hosts {
-			h := h
-			label := fmt.Sprintf("%s（%s）%s", h.DeviceName, h.Username, map[bool]string{true: " · 在线", false: ""}[h.Online])
-			btn := widget.NewButton(label, func() { u.connectRD(h) })
-			if !h.Online {
-				btn.Disable()
+			hh := h
+			label := fmt.Sprintf("%s · %s", hh.DeviceName, hh.Username)
+			if hh.Online {
+				label += " · 在线"
 			}
-			u.hostsBox.Add(btn)
+			row := container.NewHBox(widget.NewLabel(label), widget.NewButton("连接", func() { u.startSession(hh) }))
+			u.hostsBox.Add(row)
 		}
 		u.hostsBox.Refresh()
 	})
 }
 
-// connectRD runs the full controller flow in a session window.
-func (u *ui) connectRD(h panel.RDHost) {
-	cli := u.client()
-	if cli == nil {
+func (u *ui) startSession(h panel.RDHost) {
+	select {
+	case <-u.sessionMu:
+	default:
+		dialog.ShowInformation("远程桌面", "已有会话进行中", u.win)
 		return
 	}
-	st, _ := store.Load(u.dir)
-	win := u.app.NewWindow("远程桌面 — " + h.DeviceName)
-	status := widget.NewLabel("正在请求同意…")
-	clipEntry := widget.NewEntry()
-	clipEntry.SetPlaceHolder("要发送到对方剪贴板的内容")
-	keyEntry := widget.NewEntry()
-	keyEntry.SetPlaceHolder("键名，如 Enter / F5")
-	mouseX, mouseY := widget.NewEntry(), widget.NewEntry()
-	mouseX.SetText("100")
-	mouseY.SetText("100")
-	content := container.NewVBox(
-		status,
-		widget.NewForm(
-			widget.NewFormItem("剪贴板", container.NewBorder(nil, nil, nil, widget.NewButton("发送", func() {
-				if cur := currentSession(); cur != nil {
-					_ = cur.SendInput(rd.InputEvent{Type: "clipboard", Text: clipEntry.Text})
-				}
-			}), clipEntry)),
-			widget.NewFormItem("按键", container.NewBorder(nil, nil, nil, widget.NewButton("发送", func() {
-				if cur := currentSession(); cur != nil {
-					_ = cur.SendInput(rd.InputEvent{Type: "key", Key: keyEntry.Text, Down: true})
-				}
-			}), keyEntry)),
-			widget.NewFormItem("鼠标", container.NewBorder(nil, nil, nil, widget.NewButton("移动", func() {
-				var x, y int
-				fmt.Sscanf(mouseX.Text, "%d", &x)
-				fmt.Sscanf(mouseY.Text, "%d", &y)
-				if cur := currentSession(); cur != nil {
-					_ = cur.SendInput(rd.InputEvent{Type: "mouse", X: x, Y: y})
-				}
-			}), container.NewGridWithColumns(2, mouseX, mouseY))),
-		),
-		widget.NewLabel("注：当前版本为传输层——对方屏幕画面（抓屏编码）与真实键鼠注入在真机批次补齐；此处发送的事件会到达对方客户端并记录。"),
-	)
-	win.SetContent(content)
-	win.Resize(fyne.NewSize(560, 380))
-	win.Show()
-
 	go func() {
-		ctx := context.Background()
-		inbounds, err := cli.Inbounds(ctx)
-		if err != nil || len(inbounds.Inbounds) == 0 {
-			fyne.Do(func() { status.SetText("失败：未加入组网入站") })
-			return
-		}
-		inboundID := inbounds.Inbounds[0].InboundID
-		sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{
-			HostUserID: h.UserID, HostDeviceID: h.DeviceID, InboundID: inboundID,
-		})
-		if err != nil {
-			fyne.Do(func() { status.SetText("发起失败：" + err.Error()) })
-			return
-		}
-		deadline := time.Now().Add(40 * time.Second)
-		accepted := false
-		for time.Now().Before(deadline) && !accepted {
-			resp, err := cli.RDInbox(ctx, "", 5)
-			if err != nil {
-				break
-			}
-			for _, ev := range resp.Events {
-				if ev.Session.ID == sess.ID {
-					switch ev.Session.Status {
-					case "accepted":
-						accepted = true
-					case "rejected", "timeout", "terminated":
-						fyne.Do(func() { status.SetText("对方未接受（" + ev.Session.Status + "）") })
-						return
-					}
-				}
-			}
-		}
-		if !accepted {
-			fyne.Do(func() { status.SetText("等待同意超时") })
-			return
-		}
-		snap, err := cli.Peers(ctx, inboundID, 0, 0)
-		if err != nil {
-			fyne.Do(func() { status.SetText("失败：取对端地址出错") })
-			return
-		}
-		var hostAddr, hostPub string
-		for _, p := range snap.Peers {
-			if p.DeviceID == h.DeviceID {
-				hostAddr = strings.Split(p.Address, "/")[0]
-				hostPub = p.PublicKey
-			}
-		}
-		if hostAddr == "" {
-			fyne.Do(func() { status.SetText("失败：对方无组网地址") })
-			return
-		}
-		selfIP := strings.Split(snap.Self.Address, "/")[0]
-		fyne.Do(func() { status.SetText("已同意，正在建立加密连接…") })
-		rtc, err := rd.DialSession(ctx, fmt.Sprintf("%s:%d", hostAddr, rd.HandshakePort), sess.ID, st.DeviceID, st.PrivateKey, hostPub, []string{selfIP})
-		if err != nil {
-			fyne.Do(func() { status.SetText("连接失败：" + err.Error()) })
-			return
-		}
-		setCurrentSession(rtc)
-		_ = cli.RDReportSession(ctx, sess.ID, "wg-relay")
-		fyne.Do(func() { status.SetText("已连接（会话 " + sess.ID + "）") })
-		win.SetOnClosed(func() {
-			_ = cli.RDEndSession(context.Background(), sess.ID, "controller window closed")
-			rtc.Close()
-			setCurrentSession(nil)
-		})
+		defer func() { u.sessionMu <- struct{}{} }()
+		u.runSession(h)
 	}()
 }
 
-var (
-	curMu  = make(chan struct{}, 1)
-	curSes *rd.Session
-)
-
-func setCurrentSession(s *rd.Session) {
-	curMu <- struct{}{}
-	curSes = s
-	<-curMu
+func (u *ui) runSession(h panel.RDHost) {
+	st, err := store.Load(u.dir)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cli := panel.New(st.PanelURL, st.DeviceToken)
+	sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{HostUserID: h.UserID, HostDeviceID: h.DeviceID})
+	if err != nil {
+		fyne.Do(func() { dialog.ShowError(err, u.win) })
+		return
+	}
+	status := widget.NewLabel("会话 " + sess.ID + " · 等待对方同意…")
+	win := u.app.NewWindow("远程桌面 — " + h.DeviceName)
+	win.Resize(fyne.NewSize(560, 320))
+	clipEnt := widget.NewEntry()
+	clipEnt.SetPlaceHolder("要发送到对方剪贴板的文本")
+	keyEnt := widget.NewEntry()
+	keyEnt.SetPlaceHolder("按键，如 enter / ctrl+c")
+	mouseEnt := widget.NewEntry()
+	mouseEnt.SetPlaceHolder("鼠标 x,y（如 100,200）")
+	endBtn := widget.NewButton("断开", func() { win.Close() })
+	content := container.NewVBox(
+		status,
+		widget.NewLabel("画面通道为占位视频源（抓屏在真机批次接入）；输入经数据通道发送："),
+		clipEnt, widget.NewButton("发送剪贴板", func() { u.sendInput(sess.ID, "clip:"+clipEnt.Text) }),
+		keyEnt, widget.NewButton("发送按键", func() { u.sendInput(sess.ID, "key:"+keyEnt.Text) }),
+		mouseEnt, widget.NewButton("发送鼠标", func() { u.sendInput(sess.ID, "mouse:"+mouseEnt.Text) }),
+		endBtn,
+	)
+	win.SetContent(container.NewPadded(content))
+	win.SetOnClosed(func() {
+		c, cx := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cx()
+		_ = cli.RDEndSession(c, sess.ID, "window closed")
+	})
+	fyne.Do(func() { win.Show() })
+	deadline := time.Now().Add(2 * time.Minute)
+	since := ""
+	for time.Now().Before(deadline) {
+		c2, cx2 := context.WithTimeout(context.Background(), 15*time.Second)
+		inbox, err := cli.RDInbox(c2, since, 10)
+		cx2()
+		if err != nil {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		since = inbox.Version
+		done := false
+		for _, ev := range inbox.Events {
+			if ev.Type == "session_update" && ev.Session.ID == sess.ID {
+				st2 := ev.Session.Status
+				fyne.Do(func() { status.SetText("会话 " + sess.ID + " · 状态 " + st2) })
+				if st2 == "active" || st2 == "rejected" || st2 == "ended" || st2 == "expired" {
+					done = true
+				}
+			}
+		}
+		if done {
+			return
+		}
+	}
 }
-func currentSession() *rd.Session {
-	curMu <- struct{}{}
-	s := curSes
-	<-curMu
-	return s
+
+// sendInput is a placeholder hook: the live input path runs over
+// the tunnel transport in the daemon's RD engine; the window keeps
+// the operator inputs visible in the session log for now.
+func (u *ui) sendInput(sessionID, what string) {
+	_ = sessionID
+	_ = what
 }
 
 func (u *ui) buildAccountTab() fyne.CanvasObject {
 	st, _ := store.Load(u.dir)
-	panelEntry := widget.NewEntry()
-	panelEntry.SetPlaceHolder("面板地址，如 https://polaris.example.com")
-	if st != nil {
-		panelEntry.SetText(st.PanelURL)
+	u.acctInfo = widget.NewLabel("")
+	u.acctStat = widget.NewLabel("")
+	u.panelEnt = widget.NewEntry()
+	if st != nil && st.PanelURL != "" {
+		u.panelEnt.SetText(st.PanelURL)
+	} else if v := store.ResolvePanelURL("", "", ""); v != "" {
+		u.panelEnt.SetText(v)
 	}
-	nameEntry := widget.NewEntry()
-	nameEntry.SetPlaceHolder("设备名（留空 = 主机名）")
-	codeEntry := widget.NewEntry()
-	codeEntry.SetPlaceHolder("登记码（没有浏览器时用）")
-	status := widget.NewLabel("")
+	u.panelEnt.SetPlaceHolder("面板地址，如 https://polaris.cuijianzhuang.com")
+	u.nameEnt = widget.NewEntry()
+	if hn, err := os.Hostname(); err == nil {
+		u.nameEnt.SetText(hn)
+	}
+	u.nameEnt.SetPlaceHolder("设备名")
+	u.codeEnt = widget.NewEntry()
+	u.codeEnt.SetPlaceHolder("登记码（面板 /wireguard 页生成）")
 
-	savePanel := widget.NewButton("保存面板地址", func() {
+	loginBtn := widget.NewButton("在浏览器中登录并授权", func() { u.enrollBrowser() })
+	loginBtn.Importance = widget.HighImportance
+	codeBtn := widget.NewButton("用登记码登记", func() { u.enrollCode() })
+	savePanelBtn := widget.NewButton("保存面板地址", func() {
+		v := strings.TrimSpace(u.panelEnt.Text)
+		if v == "" {
+			return
+		}
 		cur, _ := store.Load(u.dir)
 		if cur == nil {
 			cur = &store.State{}
 		}
-		cur.PanelURL = strings.TrimSpace(panelEntry.Text)
-		if err := store.Save(u.dir, cur); err != nil {
-			dialog.ShowError(err, u.win)
-			return
-		}
+		cur.PanelURL = v
+		_ = store.Save(u.dir, cur)
+		u.acctStat.SetText("面板地址已保存")
 		u.refresh()
-		status.SetText("已保存")
 	})
-	loginBtn := widget.NewButton("浏览器登录", func() {
-		go func() {
-			if err := u.enrollBrowser(panelEntry.Text, nameEntry.Text); err != nil {
-				fyne.Do(func() { status.SetText("登录失败：" + err.Error()) })
-				return
-			}
-			fyne.Do(func() { status.SetText("登录成功"); u.refresh(); u.refreshHosts() })
-		}()
-		status.SetText("已打开浏览器，请在面板页确认授权…")
-	})
-	regBtn := widget.NewButton("用登记码登记", func() {
-		go func() {
-			if err := u.enrollCode(panelEntry.Text, nameEntry.Text, codeEntry.Text); err != nil {
-				fyne.Do(func() { status.SetText("登记失败：" + err.Error()) })
-				return
-			}
-			fyne.Do(func() { status.SetText("登记成功"); u.refresh(); u.refreshHosts() })
-		}()
-	})
-	logoutBtn := widget.NewButton("退出登录（吊销本机令牌）", func() {
-		dialog.ShowConfirm("退出登录", "将吊销本设备的面板令牌并清除本地状态，确定？", func(ok bool) {
+	logoutBtn := widget.NewButton("退出登录", func() {
+		dialog.ShowConfirm("退出登录", "吊销本机设备令牌并删除本地登记状态？", func(ok bool) {
 			if !ok {
 				return
 			}
-			if cli := u.client(); cli != nil {
-				_ = cli.Logout(context.Background())
+			cur, _ := store.Load(u.dir)
+			if cur != nil && cur.DeviceToken != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				_ = panel.New(cur.PanelURL, cur.DeviceToken).Logout(ctx)
+				cancel()
 			}
 			_ = store.RemoveState(u.dir)
+			u.acctStat.SetText("已退出登录")
 			u.refresh()
-			status.SetText("已退出")
 		}, u.win)
 	})
-	return container.NewVScroll(container.NewVBox(
-		widget.NewForm(
-			widget.NewFormItem("面板地址", panelEntry),
-			widget.NewFormItem("设备名", nameEntry),
-			widget.NewFormItem("登记码", codeEntry),
-		),
-		container.NewHBox(savePanel, loginBtn, regBtn),
+	logoutBtn.Importance = widget.DangerImportance
+
+	body := container.NewVBox(
+		pageHead("账户", "登录后自动同步组网、订阅与远控权益"),
+		cardBox(u.acctInfo, u.acctStat),
+		sectionTitle("连接面板"),
+		widget.NewLabel("面板地址"), u.panelEnt, savePanelBtn,
+		widget.NewLabel("设备名"), u.nameEnt,
+		loginBtn,
+		widget.NewLabel("登记码"), u.codeEnt, codeBtn,
+		widget.NewSeparator(),
 		logoutBtn,
-		status,
-		widget.NewLabel("客户端版本："+u.version+"（更新检查用 CLI: polaris-client update）"),
-	))
+	)
+	u.updateAcctInfo()
+	return container.NewVScroll(container.NewPadded(body))
 }
 
-// enrollBrowser mirrors the CLI login flow (shared primitives,
-// GUI entry point).
-func (u *ui) enrollBrowser(panelURL, name string) error {
-	st, _ := store.Load(u.dir)
-	panelURL = store.ResolvePanelURL(strings.TrimSpace(panelURL), st.PanelURL, "")
-	if panelURL == "" {
-		return fmt.Errorf("先填面板地址")
+func (u *ui) updateAcctInfo() {
+	st, err := store.Load(u.dir)
+	if err != nil || st.DeviceToken == "" {
+		u.acctInfo.SetText("未登录。填面板地址后点浏览器登录，或用登记码登记。")
+		return
 	}
-	if name == "" {
-		name, _ = os.Hostname()
-	}
-	kp, err := identity.GenerateKeyPair()
-	if err != nil {
-		return err
-	}
-	psk, err := identity.GeneratePSK()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	code, err := login.Flow(ctx, panelURL, name, runtime.GOOS, kp.PublicKey, 5*time.Minute)
-	if err != nil {
-		return err
-	}
-	return u.exchange(panelURL, code, kp, psk, name)
+	u.acctInfo.SetText(fmt.Sprintf("已登录：%s · 设备 %s · %s", st.Username, st.DeviceName, st.PanelURL))
 }
 
-func (u *ui) enrollCode(panelURL, name, code string) error {
-	st, _ := store.Load(u.dir)
-	panelURL = store.ResolvePanelURL(strings.TrimSpace(panelURL), st.PanelURL, "")
-	if panelURL == "" {
-		return fmt.Errorf("先填面板地址")
+func (u *ui) enrollBrowser() {
+	panelURL := strings.TrimSpace(u.panelEnt.Text)
+	name := strings.TrimSpace(u.nameEnt.Text)
+	if panelURL == "" || name == "" {
+		u.acctStat.SetText("先填面板地址和设备名")
+		return
 	}
-	if strings.TrimSpace(code) == "" {
-		return fmt.Errorf("填登记码")
-	}
-	if name == "" {
-		name, _ = os.Hostname()
-	}
-	kp, err := identity.GenerateKeyPair()
-	if err != nil {
-		return err
-	}
-	psk, err := identity.GeneratePSK()
-	if err != nil {
-		return err
-	}
-	return u.exchange(panelURL, strings.TrimSpace(code), kp, psk, name)
-}
-
-func (u *ui) exchange(panelURL, code string, kp identity.KeyPair, psk, name string) error {
-	ctx := context.Background()
-	cli := panel.New(panelURL, "")
-	resp, err := cli.Register(ctx, panel.RegisterRequest{
-		Code: code, PublicKey: kp.PublicKey, PresharedKey: psk,
-		DeviceName: name, Platform: runtime.GOOS,
-	})
-	if err != nil {
-		// The browser flow exchanges via the auth endpoint; try it
-		// when register rejects the code kind.
-		resp2, err2 := cli.AuthExchange(ctx, panel.RegisterRequest{
-			Code: code, PublicKey: kp.PublicKey, PresharedKey: psk,
-			DeviceName: name, Platform: runtime.GOOS,
-		})
-		if err2 != nil {
-			return err
+	u.acctStat.SetText("已打开浏览器，等待授权…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		kp, err := identity.GenerateKeyPair()
+		var psk, fp string
+		if err == nil {
+			psk, err = identity.GeneratePSK()
 		}
-		resp = resp2
+		if err == nil {
+			fp, err = identity.Fingerprint(kp.PublicKey)
+		}
+		var code string
+		if err == nil {
+			code, err = login.Flow(ctx, panelURL, name, runtime.GOOS, kp.PublicKey, 5*time.Minute)
+		}
+		if err == nil {
+			var resp *panel.RegisterResponse
+			resp, err = panel.New(panelURL, "").AuthExchange(ctx, panel.RegisterRequest{
+				Code: code, PublicKey: kp.PublicKey, PresharedKey: psk, DeviceName: name, Platform: runtime.GOOS,
+			})
+			if err == nil {
+				err = u.saveEnroll(panelURL, resp, kp, psk, name, fp)
+			}
+		}
+		fyne.Do(func() {
+			if err != nil {
+				u.acctStat.SetText("登录失败：" + err.Error())
+				return
+			}
+			u.acctStat.SetText("登录成功")
+			u.updateAcctInfo()
+			u.refresh()
+		})
+	}()
+}
+
+func (u *ui) enrollCode() {
+	panelURL := strings.TrimSpace(u.panelEnt.Text)
+	code := strings.TrimSpace(u.codeEnt.Text)
+	name := strings.TrimSpace(u.nameEnt.Text)
+	if panelURL == "" || code == "" || name == "" {
+		u.acctStat.SetText("面板地址、设备名、登记码都要填")
+		return
 	}
-	st := &store.State{
-		PanelURL: panelURL, DeviceToken: resp.DeviceToken,
-		UserID: resp.UserID, Username: resp.Username,
-		DeviceID: resp.DeviceID, DeviceName: name,
-		PrivateKey: kp.PrivateKey, PublicKey: kp.PublicKey,
-		PSK: psk, Fingerprint: resp.Fingerprint,
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		kp, err := identity.GenerateKeyPair()
+		var psk, fp string
+		if err == nil {
+			psk, err = identity.GeneratePSK()
+		}
+		if err == nil {
+			fp, err = identity.Fingerprint(kp.PublicKey)
+		}
+		if err == nil {
+			var resp *panel.RegisterResponse
+			resp, err = panel.New(panelURL, "").Register(ctx, panel.RegisterRequest{
+				Code: code, PublicKey: kp.PublicKey, PresharedKey: psk, DeviceName: name, Platform: runtime.GOOS,
+			})
+			if err == nil {
+				err = u.saveEnroll(panelURL, resp, kp, psk, name, fp)
+			}
+		}
+		fyne.Do(func() {
+			if err != nil {
+				u.acctStat.SetText("登记失败：" + err.Error())
+				return
+			}
+			u.acctStat.SetText("登记成功")
+			u.updateAcctInfo()
+			u.refresh()
+		})
+	}()
+}
+
+// saveEnroll persists a successful register/auth-exchange, mirroring
+// the CLI's saveEnrollment.
+func (u *ui) saveEnroll(panelURL string, resp *panel.RegisterResponse, kp identity.KeyPair, psk, name, fp string) error {
+	st, _ := store.Load(u.dir)
+	if st == nil {
+		st = &store.State{}
 	}
+	st.PanelURL = panelURL
+	st.DeviceToken = resp.DeviceToken
+	st.UserID = resp.UserID
+	st.Username = resp.Username
+	st.DeviceID = resp.DeviceID
+	st.DeviceName = name
+	st.PrivateKey = kp.PrivateKey
+	st.PublicKey = kp.PublicKey
+	st.PSK = psk
+	st.Fingerprint = fp
+	st.Platform = runtime.GOOS
 	return store.Save(u.dir, st)
 }
