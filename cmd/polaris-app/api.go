@@ -1,0 +1,162 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/cuijianzhuang/polaris-client/internal/appui"
+	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/rd"
+)
+
+// apiServer wraps the embedded-asset handler with a tiny JSON
+// API at /api/call: {method, args} -> {result} | {error}. Using
+// our own endpoint instead of generated bindings keeps the
+// frontend free of build tooling and insulates it from Wails
+// alpha API churn.
+type apiServer struct {
+	svc     *appui.Service
+	next    http.Handler
+	openURL func(string)
+}
+
+type callRequest struct {
+	Method string            `json:"method"`
+	Args   []json.RawMessage `json:"args"`
+}
+
+func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/call" {
+		s.next.ServeHTTP(w, r)
+		return
+	}
+	var req callRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeResult(w, nil, err)
+		return
+	}
+	res, err := s.dispatch(req.Method, req.Args)
+	writeResult(w, res, err)
+}
+
+func writeResult(w http.ResponseWriter, res any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	out := map[string]any{}
+	if err != nil {
+		out["error"] = err.Error()
+	} else {
+		out["result"] = res
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func arg[T any](args []json.RawMessage, i int) (T, error) {
+	var v T
+	if i >= len(args) {
+		return v, nil
+	}
+	err := json.Unmarshal(args[i], &v)
+	return v, err
+}
+
+func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error) {
+	svc := s.svc
+	switch method {
+	case "Snapshot":
+		return svc.Snapshot(), nil
+	case "Version":
+		return svc.Version, nil
+	case "DataDir":
+		return svc.Dir, nil
+	case "SetSuspended":
+		v, err := arg[bool](args, 0)
+		svc.SetSuspended(v)
+		return nil, err
+	case "SetProxyMode":
+		v, err := arg[string](args, 0)
+		if err == nil {
+			err = svc.SetProxyMode(v)
+		}
+		return nil, err
+	case "SetPreferredInbound":
+		v, err := arg[string](args, 0)
+		if err == nil {
+			err = svc.SetPreferredInbound(v)
+		}
+		return nil, err
+	case "PanelURL":
+		return svc.PanelURL(), nil
+	case "SavePanelURL":
+		v, err := arg[string](args, 0)
+		if err == nil {
+			err = svc.SavePanelURL(v)
+		}
+		return nil, err
+	case "EnrollBrowser":
+		p, _ := arg[string](args, 0)
+		n, _ := arg[string](args, 1)
+		go svc.EnrollBrowser(p, n)
+		return nil, nil
+	case "EnrollCode":
+		p, _ := arg[string](args, 0)
+		n, _ := arg[string](args, 1)
+		c, _ := arg[string](args, 2)
+		go svc.EnrollCode(p, n, c)
+		return nil, nil
+	case "Logout":
+		return nil, svc.Logout()
+	case "RDConfig":
+		return svc.RDConfig(), nil
+	case "SetRDConfig":
+		a, _ := arg[bool](args, 0)
+		m, _ := arg[string](args, 1)
+		return nil, svc.SetRDConfig(a, m)
+	case "Pending":
+		return svc.Pending(), nil
+	case "RespondPending":
+		id, _ := arg[string](args, 0)
+		ok, _ := arg[bool](args, 1)
+		return nil, svc.RespondPending(id, ok)
+	case "RDHosts":
+		return svc.RDHosts()
+	case "RDConnect":
+		u, _ := arg[string](args, 0)
+		d, _ := arg[string](args, 1)
+		return svc.RDConnect(u, d)
+	case "RDSessionStatus":
+		id, _ := arg[string](args, 0)
+		return svc.RDSessionStatus(id), nil
+	case "RDEnd":
+		id, _ := arg[string](args, 0)
+		svc.RDEnd(id)
+		return nil, nil
+	case "CheckUpdate":
+		return svc.CheckUpdate()
+	case "Settings":
+		return svc.Settings(), nil
+	case "SaveSettings":
+		v, err := arg[appui.Settings](args, 0)
+		if err == nil {
+			err = svc.SaveSettings(v)
+		}
+		return nil, err
+	case "OpenPanel":
+		if s.openURL != nil {
+			if u := svc.PanelURL(); strings.TrimSpace(u) != "" {
+				s.openURL(u)
+			}
+		}
+		return nil, nil
+	}
+	return nil, &dispatchError{method}
+}
+
+type dispatchError struct{ method string }
+
+func (e *dispatchError) Error() string { return "unknown method " + e.method }
+
+var (
+	_ = panel.RDHost{}
+	_ = rd.Config{}
+)

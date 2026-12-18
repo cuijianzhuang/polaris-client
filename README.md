@@ -106,7 +106,7 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 - **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
   （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
   的三个后续 job 构建上传。
-- **桌面应用（polaris-app）**：Wails + 系统 WebView 实现，界面就是
+- **桌面应用（polaris-app）**：Wails v3 + 系统 WebView 实现，界面就是
   定稿的 Apple 美学原型本身（HTML/CSS/JS，浅色 + 深色双主题），
   Fyne 版因渲染精度不达标已弃用。与守护进程共用同一状态目录：
   六页（概览/组网/代理/远程桌面/账户/设置）覆盖状态总览、节点
@@ -115,10 +115,10 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   退出登录；侧栏底部用户卡带用户菜单（账户详情/立即同步/检查
   更新/退出登录）；设置页含主题、关闭行为、更新与高级项。
   Release 另附 Windows zip、macOS .app、Linux tar.gz 三个桌面包。
-- **托盘 companion（polaris-tray）**：随桌面包同发的小进程（Wails v2
-  无托盘 API）：显示组网状态、暂停/恢复、远控请求计数，点击经
-  app-activate 文件唤起主窗口（未运行则拉起）；设置里「关闭窗口
-  时隐藏到托盘」由主应用启动时读取生效。
+- **系统托盘**：Wails v3 原生托盘（主进程内）：组网状态、打开主
+  窗口、暂停/恢复、远控请求计数、退出；设置里「关闭窗口时隐藏
+  到托盘」由启动时读取、经窗口关闭钩子实现。前端经 /api/call
+  JSON 接口调用 Go（自研薄接口，不依赖 wails 绑定生成）。
 
 未做（如实）：
 

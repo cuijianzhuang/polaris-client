@@ -1,7 +1,7 @@
 // Polaris Client UI. Talks to Go via Wails bindings
 // (window.go.main.App); without bindings it renders mock data so
 // the design can be reviewed in a plain browser.
-const A = (window.go && window.go.main && window.go.main.App) || null;
+const A = location.protocol !== "file:"; // in-app: JSON API; file://: mock
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -104,8 +104,13 @@ function render() {
 }
 
 async function call(name, ...args) {
-  if (!A) return undefined;
-  try { return await A[name](...args); } catch (e) { toast(String(e)); }
+  if (location.protocol === "file:") return undefined; // mock mode (design review)
+  try {
+    const r = await fetch("/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method: name, args }) });
+    const out = await r.json();
+    if (out.error) throw new Error(out.error);
+    return out.result;
+  } catch (e) { toast(String(e)); }
 }
 
 async function refresh() {
