@@ -24,8 +24,9 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 - **代理模块（PX0，系统代理模式）**：daemon 优先用设备令牌向面板拉
   订阅（`GET /wg-client/subscription`，Polaris #724 起），失败才回退
   `proxy set-url <订阅地址>` 手贴的地址；拉到配置后补齐本地 mixed 入站（127.0.0.1:2080）、
-  以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH，
-  本批不负责下载），并设置/还原操作系统代理（Windows 注册表、macOS
+  以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH；
+  两处都没有时 daemon 自动下载钉版 v1.13.5 官方 Release 并按官方
+  SHA-256 校验后落 `bin/`），并设置/还原操作系统代理（Windows 注册表、macOS
   networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
 - **命令**：`register / login / status / daemon / connect / disconnect /
   reregister / logout / proxy / panel-url / node / version`。
@@ -64,8 +65,8 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 未做（如实）：
 
 - NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
-- PX1（代理 TUN 模式）、sing-box 二进制自动下载、RD（远程桌面模块）、
-  托盘与主窗口 UI、自动更新与安装包分发：按统一规划的路线图在后续批次。
+- PX1（代理 TUN 模式）、RD（远程桌面模块）、托盘与主窗口 UI、
+  自动更新与安装包分发：按统一规划的路线图在后续批次。
 - Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
 
 ## 构建与使用

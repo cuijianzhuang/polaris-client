@@ -104,7 +104,7 @@ func FindSingBox(dir, explicit string) (string, error) {
 	if p, err := exec.LookPath("sing-box"); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("sing-box binary not found: put it in %s or on PATH (PX0 does not download it yet)", filepath.Join(dir, "bin"))
+	return "", fmt.Errorf("sing-box binary not found: put it in %s or on PATH (the daemon downloads the pinned release automatically)", filepath.Join(dir, "bin"))
 }
 
 // Runner supervises one sing-box child process.
