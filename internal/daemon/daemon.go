@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,15 +124,42 @@ func (d *Daemon) runProxy(ctx context.Context) {
 			}
 			d.log.Printf("proxy: sing-box v%s ready at %s", proxy.SingBoxVersion, bin)
 		}
-		if err := proxy.ApplySysProxy(true); err != nil {
-			d.log.Printf("proxy: set system proxy: %v", err)
+		mode := store.ProxyMode(d.Dir)
+		subCtx, cancel := context.WithCancel(ctx)
+		if mode == "system" {
+			if err := proxy.ApplySysProxy(true); err != nil {
+				d.log.Printf("proxy: set system proxy: %v", err)
+			}
 		} else {
-			defer func() { _ = proxy.ApplySysProxy(false) }()
+			d.log.Printf("proxy: TUN mode (PX1); system proxy left untouched")
 		}
-		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf, Fetch: d.fetchSubscription}
-		r.Supervise(ctx, d.State.SubURL)
+		// Watch for live mode/suspend changes and restart the
+		// proxy cycle when they land.
+		go func() {
+			t := time.NewTicker(3 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-subCtx.Done():
+					return
+				case <-t.C:
+					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf, Fetch: d.fetchSubscription,
+			Mode:       func() string { return store.ProxyMode(d.Dir) },
+			Exclusions: d.proxyExclusions,
+		}
+		r.Supervise(subCtx, d.State.SubURL)
+		cancel()
 		_ = proxy.ApplySysProxy(false)
-		return
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
 
@@ -173,6 +201,63 @@ func (d *Daemon) watchUpdates(ctx context.Context) {
 			check()
 		}
 	}
+}
+
+// proxyExclusions builds the anti-loop exclusion set for the
+// proxy TUN: mesh pools, hub endpoint IPs and panel IPs must
+// never be routed into the proxy tunnel (client plan stage B:
+// the coordinator keeps tunnel endpoints on the physical path).
+func (d *Daemon) proxyExclusions() []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seen := map[string]bool{}
+	var out []string
+	add := func(cidr string) {
+		if cidr != "" && !seen[cidr] {
+			seen[cidr] = true
+			out = append(out, cidr)
+		}
+	}
+	if resp, err := d.Client.Inbounds(ctx); err == nil {
+		for _, in := range resp.Inbounds {
+			add(in.Hub.Pool)
+			for _, ip := range resolveHostIPs(in.Hub.Host) {
+				add(ip)
+			}
+		}
+	}
+	if u, err := url.Parse(store.EffectivePanelURL(d.State)); err == nil {
+		for _, ip := range resolveHostIPs(u.Hostname()) {
+			add(ip)
+		}
+	}
+	return out
+}
+
+// resolveHostIPs maps a host (IP literal or DNS name) to /32 or
+// /128 CIDRs; unresolvable names yield nothing (the caller logs
+// nothing — a missing exclusion is a known, bounded gap).
+func resolveHostIPs(host string) []string {
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() != nil {
+			return []string{host + "/32"}
+		}
+		return []string{host + "/128"}
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ip := range ips {
+		if ip.To4() != nil {
+			out = append(out, ip.String()+"/32")
+		} else {
+			out = append(out, ip.String()+"/128")
+		}
+	}
+	return out
+
 }
 
 // fetchSubscription is the proxy module's subscription source: the
