@@ -42,6 +42,13 @@ func NewService(dir, version string) *Service {
 
 func (s *Service) Snapshot() Snapshot {
 	snap := LoadSnapshot(s.Dir)
+	if snap.PanelURL == "" {
+		// The settings page reads the address from the snapshot:
+		// fall back to the release-stamped default so a fresh
+		// install shows it instead of a dash (PanelURL does the
+		// same for the account page).
+		snap.PanelURL = s.DefaultPanelURL
+	}
 	s.mu.Lock()
 	snap.EnrollStatus = s.enroll
 	s.mu.Unlock()

@@ -45,3 +45,18 @@ func TestServicePanelURLDefault(t *testing.T) {
 		t.Fatalf("saved address must win over the stamped default, got %q", got)
 	}
 }
+
+func TestSnapshotPanelURLDefault(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService(dir, "test")
+	svc.DefaultPanelURL = "https://sub.example.com"
+	if got := svc.Snapshot().PanelURL; got != "https://sub.example.com" {
+		t.Fatalf("settings page should show the stamped default, got %q", got)
+	}
+	if err := svc.SavePanelURL("https://panel.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Snapshot().PanelURL; got != "https://panel.example.com" {
+		t.Fatalf("saved address must win in the snapshot too, got %q", got)
+	}
+}
