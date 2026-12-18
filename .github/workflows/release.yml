@@ -1,0 +1,100 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "version label for the packages (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "v=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "v=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          ver="${{ steps.ver.outputs.v }}"
+          name="polaris-client-${ver}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p "dist/${name}"
+          ext=""
+          if [ "${{ matrix.goos }}" = "windows" ]; then ext=".exe"; fi
+          go build -trimpath -ldflags "-s -w -X main.version=${ver}" \
+            -o "dist/${name}/polaris-client${ext}" ./cmd/polaris-client
+          cp README.md "dist/${name}/"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            # bundle wintun.dll (Wintun, redistributable) for the mesh data plane
+            curl -fsSL -o /tmp/wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+            unzip -q /tmp/wintun.zip -d /tmp/wintun
+            cp /tmp/wintun/wintun/bin/amd64/wintun.dll "dist/${name}/"
+          fi
+          echo "name=${name}" >> "$GITHUB_ENV"
+      - name: package
+        run: |
+          cd dist
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            zip -qr "${name}.zip" "${name}"
+          else
+            tar -czf "${name}.tar.gz" "${name}"
+          fi
+          rm -rf "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: pkgs
+          pattern: pkg-*
+          merge-multiple: true
+      - name: checksums
+        run: |
+          cd pkgs
+          sha256sum * > sha256sums.txt
+          ls -la
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" pkgs/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "polaris-client ${GITHUB_REF_NAME}" \
+            --notes "统一客户端首个打包版本：地基 + WG 组网中继（Linux/Windows/macOS 数据面）+ 代理模块 PX0（系统代理模式）。
+
+          Windows 包内含 wintun.dll，解压后管理员运行 polaris-client.exe。
+          真机验证状态：Windows/macOS 数据面已实现、未经真机验证，本版即验收版。
+          浏览器登录尚未开放（面板缺授权码端点），请用登记码 register。"

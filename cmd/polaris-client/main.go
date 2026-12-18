@@ -22,6 +22,9 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
+// version is stamped by the release workflow (-ldflags -X main.version).
+var version = "dev"
+
 func main() {
 	log.SetFlags(log.LstdFlags)
 	if len(os.Args) < 2 {
@@ -49,7 +52,7 @@ func main() {
 	case "proxy":
 		err = cmdProxy(os.Args[2:])
 	case "version":
-		fmt.Println("polaris-client dev (C1: foundation + mesh relay)")
+		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
 		usage()
 		os.Exit(2)
