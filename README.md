@@ -96,13 +96,19 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   OpenVPN）+ 全局暂停、代理模式切换、节点选择，动作写 daemon 已在
   监视的同一批标记文件；带 Host 头防 DNS rebinding。原生托盘未做
   （需引入原生工具链，另行立项）。
-- **远程桌面 R1（传输层）**：`rd config/hosts/connect/respond/
-  sessions` 全套：面板同意流（confirm 经 CLI 决策文件、凭据档面板
-  校验后自动接受）；同意后主控直连被控隧道地址做 ECDH+HMAC 握手
+- **远程桌面 R1**：`rd config/hosts/connect/respond/sessions`
+  全套：面板同意流（confirm 经 CLI 决策文件、凭据档面板校验后
+  自动接受）；同意后主控直连被控隧道地址做 ECDH+HMAC 握手
   （双方 WG 身份密钥），WebRTC（pion）只走隧道地址 host 候选、
-  无 STUN/TURN；输入/剪贴板走数据通道。**接缝如实**：抓屏编码源
-  本版为占位视频源、输入注入为日志注入器——DXGI+硬编与 OS 注入
-  需真机批次；文件传输只有面板客户端方法与事件透出、无交互 UX。
+  无 STUN/TURN；输入/剪贴板走数据通道。**真抓屏与真注入已接**
+  （Windows 被控端）：抓屏走 ffmpeg 桌面捕获（gdigrab，编码
+  优先 NVENC/QSV/AMF 硬编、回退 libx264，上限 1080p30），被控机
+  需装 ffmpeg 或把 ffmpeg.exe 放进客户端 `bin/`；注入走
+  SendInput（鼠标绝对坐标、按键与组合键、剪贴板设值，`key`
+  事件按完整敲击执行）；主控 CLI 另有 `click <x> <y> [按钮]`
+  命令。非 Windows 被控端仍为占位视频源 + 日志注入；主控侧
+  画面渲染（桌面应用内看被控屏幕）未做，文件传输只有面板侧
+  方法与事件透出、无交互 UX。
 - **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
   （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
   的三个后续 job 构建上传。

@@ -886,7 +886,7 @@ func cmdRD(args []string) error {
 		}
 		defer rtc.Close()
 		_ = client.RDReportSession(ctx, sess.ID, "wg-relay")
-		fmt.Println("connected. Type: text <clipboard> | key <name> | mouse <x> <y> | quit")
+		fmt.Println("connected. Type: text <clipboard> | key <name|combo> | mouse <x> <y> | click <x> <y> [left|right|middle] | quit")
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
@@ -898,6 +898,13 @@ func cmdRD(args []string) error {
 				_ = rtc.SendInput(rd.InputEvent{Type: "clipboard", Text: strings.TrimPrefix(line, "text ")})
 			case strings.HasPrefix(line, "key "):
 				_ = rtc.SendInput(rd.InputEvent{Type: "key", Key: strings.TrimPrefix(line, "key "), Down: true})
+			case strings.HasPrefix(line, "click "):
+				var x, y int
+				btn := "left"
+				if n, _ := fmt.Sscanf(strings.TrimPrefix(line, "click "), "%d %d %s", &x, &y, &btn); n >= 2 {
+					_ = rtc.SendInput(rd.InputEvent{Type: "mouse", X: x, Y: y, Button: btn, Down: true})
+					_ = rtc.SendInput(rd.InputEvent{Type: "mouse", X: x, Y: y, Button: btn, Down: false})
+				}
 			case strings.HasPrefix(line, "mouse "):
 				var x, y int
 				if _, err := fmt.Sscanf(strings.TrimPrefix(line, "mouse "), "%d %d", &x, &y); err == nil {
