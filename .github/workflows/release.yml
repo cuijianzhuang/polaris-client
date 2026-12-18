@@ -71,6 +71,91 @@ jobs:
           name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
 
+  linux-packages:
+    needs: publish
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - { goarch: amd64 }
+          - { goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pkg-linux-${{ matrix.goarch }}
+          path: art
+      - name: stage and build deb/rpm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p stage /tmp/pkgx
+          tar -xzf art/*.tar.gz -C /tmp/pkgx
+          cp /tmp/pkgx/*/polaris-client stage/
+          cp /tmp/pkgx/*/README.md stage/
+          curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_x86_64.tar.gz
+          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          export VERSION="${ver}" ARCH="${{ matrix.goarch }}"
+          /tmp/nfpm package --config packaging/nfpm.yaml --packager deb --target "polaris-client_${ver}_${{ matrix.goarch }}.deb"
+          /tmp/nfpm package --config packaging/nfpm.yaml --packager rpm --target "polaris-client-${ver}-1.${{ matrix.goarch }}.rpm"
+          gh release upload "${GITHUB_REF_NAME}" polaris-client_*.deb polaris-client-*.rpm --repo "${GITHUB_REPOSITORY}" --clobber
+
+  macos-pkg:
+    needs: publish
+    runs-on: macos-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - { goarch: amd64 }
+          - { goarch: arm64 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pkg-darwin-${{ matrix.goarch }}
+          path: art
+      - name: build .pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p /tmp/pkgx root/usr/local/bin
+          tar -xzf art/*.tar.gz -C /tmp/pkgx
+          cp /tmp/pkgx/*/polaris-client root/usr/local/bin/
+          chmod 755 root/usr/local/bin/polaris-client
+          pkgbuild --root root --identifier com.cuijianzhuang.polaris-client \
+            --version "${ver}" --install-location / \
+            "polaris-client-${ver}-macos-${{ matrix.goarch }}.pkg"
+          gh release upload "${GITHUB_REF_NAME}" polaris-client-*.pkg --repo "${GITHUB_REPOSITORY}" --clobber
+
+  windows-installer:
+    needs: publish
+    runs-on: windows-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pkg-windows-amd64
+          path: art
+      - name: build installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = "${env:GITHUB_REF_NAME}".TrimStart("v")
+          New-Item -ItemType Directory -Force packaging/stage | Out-Null
+          Expand-Archive art/*.zip -DestinationPath $env:TEMP\pkgx -Force
+          Copy-Item "$env:TEMP\pkgx\*\polaris-client.exe" packaging/stage/
+          Copy-Item "$env:TEMP\pkgx\*\wintun.dll" packaging/stage/
+          Copy-Item "$env:TEMP\pkgx\*\README.md" packaging/stage/
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) { choco install innosetup -y --no-progress }
+          ISCC.exe /DAppVersion=$ver packaging/polaris-client.iss
+          gh release upload "${env:GITHUB_REF_NAME}" packaging/Output/polaris-client-setup-$ver.exe --repo "${env:GITHUB_REPOSITORY}" --clobber
+
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -93,8 +178,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" pkgs/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "polaris-client ${GITHUB_REF_NAME}" \
-            --notes "统一客户端首个打包版本：地基 + WG 组网中继（Linux/Windows/macOS 数据面）+ 代理模块 PX0（系统代理模式）。
+            --notes "Polaris 统一客户端：浏览器授权流登录、WireGuard 组网（中继 + C2 直连 + 局域网优先）、节点选择、代理（系统代理 PX0 / TUN PX1、sing-box 自动下载）、OpenVPN 接入、macOS 系统 DNS、本地 Web 控制台（ui 命令）、远控 R1 传输层、面板分发自更新（update 命令）。
 
-          Windows 包内含 wintun.dll，解压后管理员运行 polaris-client.exe。
-          真机验证状态：Windows/macOS 数据面已实现、未经真机验证，本版即验收版。
-          浏览器登录尚未开放（面板缺授权码端点），请用登记码 register。"
+          安装包：Linux .deb/.rpm、macOS .pkg、Windows 安装程序（setup.exe）随本 Release 一并发布（由后续 job 上传，稍等片刻刷出）。
+          真机验证状态：各平台数据面与远控媒体管线未经真机验证，本版即验收版；远控抓屏/注入为平台接缝（本版为占位视频源 + 日志注入器）。"

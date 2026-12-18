@@ -1,0 +1,20 @@
+# nfpm config for the Linux .deb/.rpm packages. The release
+# workflow stages the matching-arch binary at ./stage/ and sets
+# VERSION (without the leading v) and ARCH per package.
+name: polaris-client
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: cuijianzhuang
+description: |
+  Polaris unified client: WireGuard mesh, sing-box proxy and
+  remote desktop in one daemon, managed by a Polaris panel.
+homepage: https://github.com/cuijianzhuang/polaris-client
+license: AGPL-3.0
+contents:
+  - src: ./stage/polaris-client
+    dst: /usr/bin/polaris-client
+    file_info:
+      mode: 0755
+  - src: ./stage/README.md
+    dst: /usr/share/doc/polaris-client/README.md

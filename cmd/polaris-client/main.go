@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -18,12 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cuijianzhuang/polaris-client/internal/console"
 	"github.com/cuijianzhuang/polaris-client/internal/daemon"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
+	"github.com/cuijianzhuang/polaris-client/internal/rd"
 	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
@@ -73,6 +76,10 @@ func main() {
 		err = cmdUpdate(os.Args[2:])
 	case "ovpn":
 		err = cmdOvpn(os.Args[2:])
+	case "ui":
+		err = cmdUI(os.Args[2:])
+	case "rd":
+		err = cmdRD(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -101,6 +108,8 @@ commands:
   panel-url   show or change the stored panel address (server migration)
   update      check the panel feed and install a newer client (--check / --rollback)
   ovpn        OpenVPN access: set-profile <file> | set-auth | remove | status
+  ui          open the local web console (loopback only)
+  rd          remote desktop: config | hosts | connect | respond | sessions
   node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
@@ -683,6 +692,230 @@ func cmdOvpn(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown ovpn subcommand %q", sub)
+}
+
+func cmdUI(args []string) error {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	port := fs.Int("port", 8797, "loopback port")
+	open := fs.Bool("open", true, "open the console in the system browser")
+	_ = fs.Parse(args)
+	dir, _, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	url := console.URL(*port)
+	fmt.Printf("Polaris console: %s (loopback only; Ctrl-C to stop)\n", url)
+	if *open {
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			_ = login.OpenBrowser(url)
+		}()
+	}
+	s := &console.Server{Dir: dir}
+	return s.Serve(ctx, *port)
+}
+
+func cmdRD(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: polaris-client rd config [--allow-host] [--consent confirm|password|tempcode] | hosts | connect <deviceId> | respond <sessionId> accept|reject | sessions")
+	}
+	sub := args[0]
+	rest := args[1:]
+	switch sub {
+	case "config":
+		fs := flag.NewFlagSet("rd config", flag.ExitOnError)
+		dirF := dirFlag(fs)
+		allow := fs.Bool("allow-host", false, "allow this device to be controlled")
+		consent := fs.String("consent", "", "confirm | password | tempcode")
+		_ = fs.Parse(rest)
+		dir, _, err := loadDir(*dirF)
+		if err != nil {
+			return err
+		}
+		cfg, existed := rd.LoadConfig(dir)
+		if !existed && len(rest) == 0 && *consent == "" {
+			cfg = rd.Config{AllowHost: false, ConsentMode: "confirm"}
+		}
+		if fs.NFlag() > 0 {
+			cfg.AllowHost = *allow
+			if *consent != "" {
+				cfg.ConsentMode = *consent
+			}
+			if err := rd.SaveConfig(dir, cfg); err != nil {
+				return err
+			}
+			fmt.Println("rd config saved; restart the daemon to apply (it reports the posture to the panel)")
+		}
+		fmt.Printf("rd: allowHost=%v consent=%s\n", cfg.AllowHost, cfg.ConsentMode)
+		return nil
+	case "respond":
+		if len(rest) < 2 {
+			return fmt.Errorf("usage: polaris-client rd respond <sessionId> accept|reject")
+		}
+		fs := flag.NewFlagSet("rd respond", flag.ExitOnError)
+		dirF := dirFlag(fs)
+		_ = fs.Parse(rest[2:])
+		dir, _, err := loadDir(*dirF)
+		if err != nil {
+			return err
+		}
+		if err := rd.WriteDecision(dir, rest[0], rest[1] == "accept"); err != nil {
+			return err
+		}
+		fmt.Println("decision recorded; the daemon will relay it to the panel")
+		return nil
+	}
+	// Everything below needs enrollment.
+	fs := flag.NewFlagSet("rd", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	password := fs.String("password", "", "unattended access password")
+	tempCode := fs.String("temp-code", "", "temporary access code")
+	display := fs.String("display", "", "host display id to start on")
+	audio := fs.Bool("audio", false, "ask for session audio")
+	_ = fs.Parse(rest)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	_ = dir
+	if st.DeviceToken == "" {
+		return fmt.Errorf("not enrolled; run register or login first")
+	}
+	client := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
+	ctx := context.Background()
+	switch sub {
+	case "hosts":
+		hosts, err := client.RDHosts(ctx)
+		if err != nil {
+			return err
+		}
+		if len(hosts) == 0 {
+			fmt.Println("no controllable hosts (the other device must enable allow-host in its rd config)")
+			return nil
+		}
+		for _, h := range hosts {
+			fmt.Printf("%s  %s (%s) online=%v\n", h.DeviceID, h.DeviceName, h.Username, h.Online)
+		}
+		return nil
+	case "sessions":
+		resp, err := client.RDInbox(ctx, "", 0)
+		if err != nil {
+			return err
+		}
+		for _, ev := range resp.Events {
+			fmt.Printf("%s  %s  %s → %s  [%s]\n", ev.Session.ID, ev.Type, ev.Session.ControllerDeviceID, ev.Session.HostDeviceID, ev.Session.Status)
+		}
+		return nil
+	case "connect":
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: polaris-client rd connect <hostDeviceId> [--password .. | --temp-code ..]")
+		}
+		hostDevice := fs.Arg(0)
+		hosts, err := client.RDHosts(ctx)
+		if err != nil {
+			return err
+		}
+		var host *panel.RDHost
+		for i := range hosts {
+			if hosts[i].DeviceID == hostDevice {
+				host = &hosts[i]
+			}
+		}
+		if host == nil {
+			return fmt.Errorf("host device %s not found (see: polaris-client rd hosts)", hostDevice)
+		}
+		inbounds, err := client.Inbounds(ctx)
+		if err != nil {
+			return err
+		}
+		if len(inbounds.Inbounds) == 0 {
+			return fmt.Errorf("no mesh inbounds joined; remote desktop rides the mesh")
+		}
+		inboundID := inbounds.Inbounds[0].InboundID
+		sess, err := client.RDCreateSession(ctx, panel.RDCreateSessionRequest{
+			HostUserID: host.UserID, HostDeviceID: host.DeviceID, InboundID: inboundID,
+			AccessPassword: *password, TempCode: *tempCode, SelectedDisplayID: *display, AudioEnabled: *audio,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("session %s created; waiting for consent…\n", sess.ID)
+		deadline := time.Now().Add(40 * time.Second)
+		accepted := false
+		for time.Now().Before(deadline) && !accepted {
+			resp, err := client.RDInbox(ctx, "", 5)
+			if err != nil {
+				return err
+			}
+			for _, ev := range resp.Events {
+				if ev.Session.ID == sess.ID {
+					switch ev.Session.Status {
+					case "accepted":
+						accepted = true
+					case "rejected", "timeout", "terminated":
+						return fmt.Errorf("session %s", ev.Session.Status)
+					}
+				}
+			}
+		}
+		if !accepted {
+			return fmt.Errorf("session was not accepted in time")
+		}
+		snap, err := client.Peers(ctx, inboundID, 0, 0)
+		if err != nil {
+			return err
+		}
+		var hostAddr, hostPub string
+		for _, p := range snap.Peers {
+			if p.DeviceID == hostDevice {
+				hostAddr = stripCIDR(p.Address)
+				hostPub = p.PublicKey
+			}
+		}
+		if hostAddr == "" {
+			return fmt.Errorf("host has no mesh address on inbound %s", inboundID)
+		}
+		selfIP := stripCIDR(snap.Self.Address)
+		fmt.Printf("connecting to %s:%d over the tunnel…\n", hostAddr, rd.HandshakePort)
+		rtc, err := rd.DialSession(ctx, fmt.Sprintf("%s:%d", hostAddr, rd.HandshakePort), sess.ID, st.DeviceID, st.PrivateKey, hostPub, []string{selfIP})
+		if err != nil {
+			return err
+		}
+		defer rtc.Close()
+		_ = client.RDReportSession(ctx, sess.ID, "wg-relay")
+		fmt.Println("connected. Type: text <clipboard> | key <name> | mouse <x> <y> | quit")
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			switch {
+			case line == "quit":
+				_ = client.RDEndSession(ctx, sess.ID, "controller closed")
+				return nil
+			case strings.HasPrefix(line, "text "):
+				_ = rtc.SendInput(rd.InputEvent{Type: "clipboard", Text: strings.TrimPrefix(line, "text ")})
+			case strings.HasPrefix(line, "key "):
+				_ = rtc.SendInput(rd.InputEvent{Type: "key", Key: strings.TrimPrefix(line, "key "), Down: true})
+			case strings.HasPrefix(line, "mouse "):
+				var x, y int
+				if _, err := fmt.Sscanf(strings.TrimPrefix(line, "mouse "), "%d %d", &x, &y); err == nil {
+					_ = rtc.SendInput(rd.InputEvent{Type: "mouse", X: x, Y: y})
+				}
+			}
+		}
+		_ = client.RDEndSession(ctx, sess.ID, "controller closed")
+		return nil
+	}
+	return fmt.Errorf("unknown rd subcommand %q", sub)
+}
+
+func stripCIDR(addr string) string {
+	if i := strings.Index(addr, "/"); i >= 0 {
+		return addr[:i]
+	}
+	return addr
 }
 
 func cmdLogout(args []string) error {

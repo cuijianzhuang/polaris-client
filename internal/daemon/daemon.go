@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,9 +23,11 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/direct"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
+	"github.com/cuijianzhuang/polaris-client/internal/natprobe"
 	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
+	"github.com/cuijianzhuang/polaris-client/internal/rd"
 	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
@@ -38,6 +41,35 @@ type Daemon struct {
 	// update watcher compares it against the panel feed.
 	Version string
 	log     *log.Logger
+	nat     atomic.Value // string: cone | symmetric | unknown
+}
+
+// NATType returns the last NAT classification (STUN probe),
+// "unknown" until the first probe lands.
+func (d *Daemon) NATType() string {
+	if v := d.nat.Load(); v != nil {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return "unknown"
+}
+
+func (d *Daemon) probeNAT(ctx context.Context) {
+	refresh := func() {
+		d.nat.Store(natprobe.Probe(nil, 3*time.Second))
+	}
+	refresh()
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			refresh()
+		}
+	}
 }
 
 // New builds a daemon from a state directory.
@@ -67,6 +99,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		go d.watchUpdates(ctx)
 		go d.syncDNS(ctx)
 		go d.runOVPN(ctx)
+		go d.probeNAT(ctx)
+		go d.runRDHost(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
 	if err != nil {
@@ -276,6 +310,148 @@ func (d *Daemon) runOVPN(ctx context.Context) {
 		}
 
 	}
+}
+
+// runRDHost is the remote-desktop host loop: it reports the
+// local posture to the panel, answers consent requests (confirm
+// mode via CLI decision files; credential modes are validated by
+// the panel at creation and auto-accepted here), and serves
+// WebRTC handshakes for accepted sessions. Inert until the user
+// creates an rd config (`polaris-client rd config`).
+func (d *Daemon) runRDHost(ctx context.Context) {
+	cfg, ok := rd.LoadConfig(d.Dir)
+	if !ok {
+		return
+	}
+	allow := cfg.AllowHost
+	mode := cfg.ConsentMode
+	_, err := d.Client.UpdateRDSettings(ctx, panel.RDSettingsUpdate{
+		AllowHost:   &allow,
+		ConsentMode: &mode,
+		Capabilities: &panel.RDCapabilities{
+			Displays:     []panel.RDDisplay{{ID: "main", Primary: true}},
+			FileTransfer: true,
+			Audio:        false,
+		},
+	})
+	if err != nil {
+		d.log.Printf("rd: report settings: %v", err)
+	}
+	type acceptedInfo struct {
+		controllerDevice string
+		controllerPub    string
+		selfAddr         string
+	}
+	accepted := map[string]acceptedInfo{}
+	sessions := map[string]*rd.Session{}
+	host := &rd.HostServer{
+		OurPrivateB64: d.State.PrivateKey,
+		OurDeviceID:   d.State.DeviceID,
+		Injector:      rd.LogInjector{Logf: d.log.Printf},
+		Logf:          d.log.Printf,
+		LookupPeer: func(sessionID string) (string, string, bool) {
+			a, ok := accepted[sessionID]
+			if !ok {
+				return "", "", false
+			}
+			return a.controllerDevice, a.controllerPub, true
+		},
+		OnSession: func(sessionID string, sess *rd.Session) {
+			sessions[sessionID] = sess
+			d.log.Printf("rd: session %s connected", sessionID)
+		},
+	}
+	ln, err := host.Listen()
+	if err != nil {
+		d.log.Printf("rd: handshake listen: %v", err)
+		return
+	}
+	go host.Serve(ctx, ln)
+	d.log.Printf("rd: host loop active (allowHost=%v, consent=%s)", cfg.AllowHost, cfg.ConsentMode)
+
+	var version string
+	for ctx.Err() == nil {
+		cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+		resp, err := d.Client.RDInbox(cctx, version, 25)
+		cancel()
+		if err != nil {
+			if !sleepCtx(ctx, 5*time.Second) {
+				return
+			}
+			continue
+		}
+		if resp.Version != "" {
+			version = resp.Version
+		}
+		for _, ev := range resp.Events {
+			s := ev.Session
+			switch ev.Type {
+			case "session_request":
+				go d.rdConsent(ctx, cfg, s.ID)
+			case "session_update":
+				switch s.Status {
+				case "accepted":
+					if _, dup := accepted[s.ID]; !dup {
+						info := acceptedInfo{controllerDevice: s.ControllerDeviceID}
+						if snap, err := d.Client.Peers(ctx, s.InboundID, 0, 0); err == nil {
+							info.selfAddr = snap.Self.Address
+							for _, p := range snap.Peers {
+								if p.DeviceID == s.ControllerDeviceID {
+									info.controllerPub = p.PublicKey
+								}
+							}
+						}
+						accepted[s.ID] = info
+						host.TunnelIPs = []string{stripCIDR(info.selfAddr)}
+					}
+				case "ended", "rejected", "timeout", "terminated":
+					delete(accepted, s.ID)
+					if sess, ok := sessions[s.ID]; ok {
+						sess.Close()
+						delete(sessions, s.ID)
+					}
+					_ = os.Remove(rd.PendingPath(d.Dir, s.ID))
+				}
+			}
+		}
+	}
+}
+
+// rdConsent resolves one pending session per the local consent
+// mode. Credential modes were validated by the panel when the
+// session was created; confirm mode waits for the user's CLI
+// decision (default reject when the panel's 30 s window closes).
+func (d *Daemon) rdConsent(ctx context.Context, cfg rd.Config, sessionID string) {
+	if cfg.ConsentMode == "password" || cfg.ConsentMode == "tempcode" {
+		if err := d.Client.RDRespondSession(ctx, sessionID, true); err != nil {
+			d.log.Printf("rd: auto-accept session %s: %v", sessionID, err)
+		}
+		return
+	}
+	raw, _ := json.Marshal(map[string]string{"sessionId": sessionID})
+	_ = os.WriteFile(rd.PendingPath(d.Dir, sessionID), raw, 0o600)
+	defer os.Remove(rd.PendingPath(d.Dir, sessionID))
+	defer os.Remove(rd.DecisionPath(d.Dir, sessionID))
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		if accept, decided := rd.ReadDecision(d.Dir, sessionID); decided {
+			if err := d.Client.RDRespondSession(ctx, sessionID, accept); err != nil {
+				d.log.Printf("rd: respond session %s: %v", sessionID, err)
+			}
+			return
+		}
+		if !sleepCtx(ctx, time.Second) {
+			return
+		}
+	}
+	d.log.Printf("rd: session %s consent timed out locally (panel closes it at 30s)", sessionID)
+}
+
+func stripCIDR(addr string) string {
+	if i := strings.Index(addr, "/"); i >= 0 {
+		return addr[:i]
+	}
+	return addr
 }
 
 // watchUpdates polls the panel's client-update feed and logs a
@@ -595,8 +771,8 @@ func (r *inboundRunner) directTicker(ctx context.Context) {
 	}
 }
 
-// reportEndpoints publishes LAN candidates every 30 s. NAT type
-// probing is C2; C1 honestly reports "unknown".
+// reportEndpoints publishes LAN candidates every 30 s, with the
+// NAT classification from the daemon's STUN probe.
 func (r *inboundRunner) reportEndpoints(ctx context.Context) {
 	report := func() {
 		cands := lanCandidates(mesh.ListenPortFor(r.index))
@@ -605,7 +781,7 @@ func (r *inboundRunner) reportEndpoints(ctx context.Context) {
 		}
 		err := r.d.Client.ReportEndpoints(ctx, panel.EndpointsRequest{
 			InboundID:  r.inbound.InboundID,
-			NATType:    "unknown",
+			NATType:    r.d.NATType(),
 			Candidates: cands,
 		})
 		if err != nil && ctx.Err() == nil && !errors.Is(err, panel.ErrRevoked) {

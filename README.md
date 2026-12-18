@@ -88,11 +88,28 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   只报告）。daemon 每 6 小时查一次 feed、有新版时在日志里提示一次
   （不自动安装）。面板返回 204（分发关/未同步）时视为无信息、不是错误。
 
+- **NAT 反射探测**：daemon 启动后以 STUN（双服务器）分类 NAT
+  （cone / symmetric / unknown），每 30 分钟刷新，填入端点上报的
+  natType；直连决策仍以握手新鲜度为准，分类只作参考。
+- **本地 Web 控制台（主窗口）**：`polaris-client ui` 在
+  127.0.0.1:8797 起一个仅回环的控制台：三模块状态卡（组网/代理/
+  OpenVPN）+ 全局暂停、代理模式切换、节点选择，动作写 daemon 已在
+  监视的同一批标记文件；带 Host 头防 DNS rebinding。原生托盘未做
+  （需引入原生工具链，另行立项）。
+- **远程桌面 R1（传输层）**：`rd config/hosts/connect/respond/
+  sessions` 全套：面板同意流（confirm 经 CLI 决策文件、凭据档面板
+  校验后自动接受）；同意后主控直连被控隧道地址做 ECDH+HMAC 握手
+  （双方 WG 身份密钥），WebRTC（pion）只走隧道地址 host 候选、
+  无 STUN/TURN；输入/剪贴板走数据通道。**接缝如实**：抓屏编码源
+  本版为占位视频源、输入注入为日志注入器——DXGI+硬编与 OS 注入
+  需真机批次；文件传输只有面板客户端方法与事件透出、无交互 UX。
+- **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
+  （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
+  的三个后续 job 构建上传。
+
 未做（如实）：
 
-- NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
-- RD（远程桌面模块）、托盘与主窗口 UI 与安装包分发：
-  按统一规划的路线图在后续批次。
+- 原生托盘图标；远控抓屏/注入真机实现与文件传输 UX。
 - Win/macOS 数据面的真机验证。
 
 ## 构建与使用
