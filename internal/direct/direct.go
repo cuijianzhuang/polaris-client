@@ -53,10 +53,58 @@ type peerState struct {
 
 // Manager tracks every peer of one inbound.
 type Manager struct {
-	peers map[string]*peerState // by deviceID
+	peers     map[string]*peerState // by deviceID
+	localNets []*net.IPNet          // this device's own LANs, for same-LAN preference
 }
 
 func NewManager() *Manager { return &Manager{peers: map[string]*peerState{}} }
+
+// SetLocalNetworks records this device's interface networks. A
+// peer candidate whose LAN address falls inside one of them is
+// on the same LAN and is probed first — same-subnet direct must
+// not wait a failed public probe round.
+func (m *Manager) SetLocalNetworks(nets []*net.IPNet) { m.localNets = nets }
+
+func (m *Manager) sameLAN(c panel.EndpointCandidate) bool {
+	if c.Kind == "public" {
+		return false
+	}
+	ip := net.ParseIP(c.Host)
+	if ip == nil {
+		return false
+	}
+	for _, n := range m.localNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// LocalNetworks enumerates this machine's non-loopback IPv4
+// interface networks.
+func LocalNetworks() []*net.IPNet {
+	var out []*net.IPNet
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
 
 func endpointKey(cands []panel.EndpointCandidate) string {
 	parts := make([]string, 0, len(cands))
@@ -67,23 +115,26 @@ func endpointKey(cands []panel.EndpointCandidate) string {
 	return strings.Join(parts, ",")
 }
 
-// pickCandidate prefers public candidates, then LAN ones, rotating
-// by the state's candidate offset across probe rounds.
-func pickCandidate(cands []panel.EndpointCandidate, offset int) (panel.EndpointCandidate, bool) {
+// pickCandidate orders candidates: same-LAN first (this device's
+// own networks), then public, then other LAN addresses; the
+// state's offset rotates across probe rounds so a failed class
+// falls through to the next.
+func (m *Manager) pickCandidate(cands []panel.EndpointCandidate, offset int) (panel.EndpointCandidate, bool) {
 	if len(cands) == 0 {
 		return panel.EndpointCandidate{}, false
 	}
-	ordered := make([]panel.EndpointCandidate, 0, len(cands))
+	var same, pub, other []panel.EndpointCandidate
 	for _, c := range cands {
-		if c.Kind == "public" {
-			ordered = append(ordered, c)
+		switch {
+		case m.sameLAN(c):
+			same = append(same, c)
+		case c.Kind == "public":
+			pub = append(pub, c)
+		default:
+			other = append(other, c)
 		}
 	}
-	for _, c := range cands {
-		if c.Kind != "public" {
-			ordered = append(ordered, c)
-		}
-	}
+	ordered := append(append(same, pub...), other...)
 	return ordered[offset%len(ordered)], true
 }
 
@@ -199,7 +250,7 @@ func (m *Manager) Decision(snap *panel.PeersSnapshot) []mesh.DirectPeer {
 		if !ok || st.phase == PhaseRelay {
 			continue
 		}
-		cand, ok := pickCandidate(p.Endpoints, st.candidate)
+		cand, ok := m.pickCandidate(p.Endpoints, st.candidate)
 		if !ok {
 			continue
 		}
