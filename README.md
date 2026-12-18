@@ -27,8 +27,13 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   以**外挂 sing-box 二进制**子进程方式监督运行（状态目录 `bin/` 或 PATH，
   本批不负责下载），并设置/还原操作系统代理（Windows 注册表、macOS
   networksetup 的 Wi-Fi 服务、Linux GNOME gsettings）。TUN 模式是 PX1。
-- **命令**：`register / status / daemon / connect / disconnect /
-  reregister / logout / proxy / version`。
+- **命令**：`register / login / status / daemon / connect / disconnect /
+  reregister / logout / proxy / panel-url / node / version`。
+- **节点选择**：默认自动——加入的每个组网入站（节点）都建隧道；
+  `polaris-client node list` 看节点与实时状态（连接状态、与 hub 的握手
+  延迟、对端数/直连数，daemon 每 5 秒落盘）；`node use <tag|id>` 把组网
+  与远控流量钉到单个节点（其余待机，daemon 实时生效不用重启），
+  `node auto` 恢复自动。远控会话走同一选择（R1 落地后生效）。
 - **直连（C2）**：入站开启「允许直连」且面板下发了对端端点与点对点 PSK 时，
   daemon 每 5 秒读设备握手时间驱动状态机：探测期只接管对端 /32（靠最长
   前缀胜过 hub 的池路由）、握手持续新鲜 15 秒后升为直连并接管其宣告子网

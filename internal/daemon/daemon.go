@@ -12,9 +12,11 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cuijianzhuang/polaris-client/internal/direct"
+	"github.com/cuijianzhuang/polaris-client/internal/identity"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
@@ -146,9 +148,10 @@ type inboundRunner struct {
 	applier mesh.Applier
 	version int64
 
-	mu   sync.Mutex
-	snap *panel.PeersSnapshot
-	mgr  *direct.Manager
+	mu     sync.Mutex
+	snap   *panel.PeersSnapshot
+	mgr    *direct.Manager
+	hubRTT atomic.Int64 // milliseconds, measured at bring-up; 0 = unknown
 }
 
 func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) error {
@@ -193,6 +196,17 @@ func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) er
 			}
 			continue
 		}
+		if !store.InboundSelected(in.InboundID, store.PreferredInbound(d.Dir)) {
+			if r.applier != nil {
+				_ = r.applier.Close()
+				r.applier = nil
+				d.log.Printf("inbound %s: standby (another node is selected)", in.Tag)
+			}
+			if !sleepCtx(ctx, 2*time.Second) {
+				return nil
+			}
+			continue
+		}
 		r.mu.Lock()
 		r.snap = snap
 		r.mu.Unlock()
@@ -217,17 +231,75 @@ func (r *inboundRunner) renderAndApply(snap *panel.PeersSnapshot) error {
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
 	}
+	fresh := false
 	if r.applier == nil {
 		a, err := mesh.NewApplier(cfg)
 		if err != nil {
 			return fmt.Errorf("data plane unavailable: %w", err)
 		}
 		r.applier = a
+		fresh = true
 	}
+	start := time.Now()
 	if err := r.applier.Apply(cfg); err != nil {
 		return fmt.Errorf("apply: %w", err)
 	}
+	if fresh {
+		go r.measureHubRTT(snap, start)
+	}
 	return nil
+}
+
+// measureHubRTT records how long the hub handshake takes after a
+// fresh bring-up — the per-node latency the node list shows. It
+// only fills an empty value; later re-applies do not re-measure.
+func (r *inboundRunner) measureHubRTT(snap *panel.PeersSnapshot, start time.Time) {
+	if r.hubRTT.Load() != 0 {
+		return
+	}
+	hubHex, err := identity.KeyToHex(snap.Hub.ServerPublicKey)
+	if err != nil {
+		return
+	}
+	for i := 0; i < 30; i++ {
+		time.Sleep(200 * time.Millisecond)
+		if r.applier == nil {
+			return
+		}
+		ages, err := r.applier.Stats()
+		if err != nil {
+			continue
+		}
+		if ages[hubHex] > 0 {
+			r.hubRTT.Store(time.Since(start).Milliseconds())
+			return
+		}
+	}
+}
+
+// writeStatus publishes the per-inbound live report the CLI's
+// node list reads.
+func (r *inboundRunner) writeStatus(ages map[string]int64) {
+	r.mu.Lock()
+	snap := r.snap
+	r.mu.Unlock()
+	st := store.MeshStatus{
+		InboundID: r.inbound.InboundID,
+		Tag:       r.inbound.Tag,
+		Up:        r.applier != nil,
+		UpdatedAt: time.Now().Unix(),
+	}
+	if snap != nil {
+		st.Peers = len(snap.Peers)
+		st.DirectPeers = len(r.mgr.Decision(snap))
+		if ages != nil {
+			if hex, err := identity.KeyToHex(snap.Hub.ServerPublicKey); err == nil {
+				st.LastHandshakeAt = ages[hex]
+			}
+		}
+	}
+	st.HubRTTMillis = r.hubRTT.Load()
+	_ = store.WriteMeshStatus(r.d.Dir, st)
 }
 
 // directTicker drives the C2 state machine: every 5 s it reads
@@ -242,6 +314,11 @@ func (r *inboundRunner) directTicker(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		var ages map[string]int64
+		if r.applier != nil {
+			ages, _ = r.applier.Stats()
+		}
+		r.writeStatus(ages)
 		if r.applier == nil || store.Suspended(r.d.Dir) {
 			continue
 		}
@@ -251,8 +328,7 @@ func (r *inboundRunner) directTicker(ctx context.Context) {
 		if snap == nil || !snap.AllowDirect {
 			continue
 		}
-		ages, err := r.applier.Stats()
-		if err != nil {
+		if ages == nil {
 			continue
 		}
 		r.mgr.SetLocalNetworks(direct.LocalNetworks())

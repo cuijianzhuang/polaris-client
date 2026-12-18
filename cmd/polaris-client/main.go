@@ -65,6 +65,8 @@ func main() {
 		err = cmdProxy(os.Args[2:])
 	case "panel-url":
 		err = cmdPanelURL(os.Args[2:])
+	case "node":
+		err = cmdNode(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -91,6 +93,7 @@ commands:
   logout      revoke the device token on the panel and locally
   proxy       proxy module (PX0): set-url <url> | clear-url | status
   panel-url   show or change the stored panel address (server migration)
+  node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
 
@@ -271,6 +274,90 @@ func cmdPanelURL(args []string) error {
 		fmt.Println("note: the device token was issued by the previous panel; if this is a different panel (not a migration of it), run login/register again.")
 	}
 	return nil
+}
+
+// cmdNode implements node selection for mesh/remote traffic:
+// with no preference the daemon runs every joined inbound; a
+// pinned node runs alone (the others stay standby). The daemon
+// reads the preference file each cycle, so changes apply live.
+func cmdNode(args []string) error {
+	fs := flag.NewFlagSet("node", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, st, err := loadDir(*dirF)
+	if err != nil {
+		return err
+	}
+	if !st.Registered() {
+		return fmt.Errorf("not registered")
+	}
+	sub := "list"
+	if fs.NArg() > 0 {
+		sub = fs.Arg(0)
+	}
+	ctx := context.Background()
+	cli := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
+	switch sub {
+	case "auto":
+		if err := store.SetPreferredInbound(dir, ""); err != nil {
+			return err
+		}
+		fmt.Println("node selection: automatic (all joined nodes run)")
+		return nil
+	case "use":
+		if fs.NArg() < 2 {
+			return fmt.Errorf("usage: polaris-client node use <tag|id>")
+		}
+		resp, err := cli.Inbounds(ctx)
+		if err != nil {
+			return err
+		}
+		for _, in := range resp.Inbounds {
+			if in.Tag == fs.Arg(1) || in.InboundID == fs.Arg(1) {
+				if err := store.SetPreferredInbound(dir, in.InboundID); err != nil {
+					return err
+				}
+				fmt.Printf("node selected: %s (%s) — mesh/remote traffic uses this node only\n", in.Tag, in.Hub.Host)
+				return nil
+			}
+		}
+		return fmt.Errorf("no joined node matches %q (see: polaris-client node list)", fs.Arg(1))
+	case "list":
+		resp, err := cli.Inbounds(ctx)
+		if err != nil {
+			return err
+		}
+		pref := store.PreferredInbound(dir)
+		if pref == "" {
+			fmt.Println("node selection: automatic (all nodes run)")
+		}
+		for _, in := range resp.Inbounds {
+			mark := "  "
+			if pref != "" && pref == in.InboundID {
+				mark = "● "
+			} else if pref != "" {
+				mark = "○ "
+			}
+			line := fmt.Sprintf("%s%s  hub %s:%d  self %s", mark, in.Tag, in.Hub.Host, in.Hub.Port, in.Self.Address)
+			if ms, ok := store.ReadMeshStatus(dir, in.InboundID); ok {
+				state := "down"
+				if ms.Up {
+					state = "up"
+				}
+				line += fmt.Sprintf("  [%s", state)
+				if ms.HubRTTMillis > 0 {
+					line += fmt.Sprintf(", hub handshake %dms", ms.HubRTTMillis)
+				}
+				if ms.LastHandshakeAt > 0 {
+					line += fmt.Sprintf(", last handshake %s ago", time.Since(time.Unix(ms.LastHandshakeAt, 0)).Round(time.Second))
+				}
+				line += fmt.Sprintf(", %d peers, %d direct]", ms.Peers, ms.DirectPeers)
+			}
+			fmt.Println(line)
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown node subcommand %q (list | use <tag|id> | auto)", sub)
 }
 
 func cmdStatus(args []string) error {
