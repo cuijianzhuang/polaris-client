@@ -69,6 +69,11 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
   经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
+- **系统 DNS 集成（macOS）**：组网入站带 DNS 时，daemon 每 15 秒把
+  各入站 DNS 的并集写进主网络服务（按默认路由网卡定位服务，
+  networksetup 实现），首次写入前保存原设置，挂起/退出/无 DNS 时
+  还原。Windows 由设备后端按隧道网卡 netsh 设置、不走此路；Linux
+  发行版差异大，暂留渲染配置。
 - **自动更新（消费端）**：`polaris-client update` 按面板更新 feed
   （`GET /wg-client/client-update`，需面板开启客户端分发）检查新版：
   按本机平台选资产、从面板下载、按 SHA-256 与大小双重校验后替换
@@ -81,7 +86,7 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 - NAT 类型的反射探测（双节点反射）未做，见下「直连（C2）」的口径说明。
 - RD（远程桌面模块）、托盘与主窗口 UI、OpenVPN 接入与安装包分发：
   按统一规划的路线图在后续批次。
-- Win/macOS 数据面的真机验证；macOS 系统 DNS 集成。
+- Win/macOS 数据面的真机验证。
 
 ## 构建与使用
 
