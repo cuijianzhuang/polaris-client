@@ -106,10 +106,17 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 - **安装包**：Release 另附 Linux .deb/.rpm（nfpm）、macOS .pkg
   （pkgbuild）、Windows 安装程序（Inno Setup），由 release 工作流
   的三个后续 job 构建上传。
+- **原生桌面应用（polaris-app）**：Fyne 实现的主窗口 + 系统托盘，
+  与守护进程共用同一状态目录：五页签（概览/组网/代理/远程桌面/
+  账户）覆盖状态总览、节点选择、代理模式切换、远控被控设置与
+  待确认请求（界面点接受/拒绝）、可控设备一键连接（会话窗口内
+  发剪贴板/按键/鼠标）、浏览器登录/登记码/退出登录；关窗缩托盘，
+  托盘菜单可打开/暂停/退出。独立二进制（-tags gui、CGO），
+  Release 另附 Windows zip、macOS .app、Linux tar.gz 三个桌面包。
 
 未做（如实）：
 
-- 原生托盘图标；远控抓屏/注入真机实现与文件传输 UX。
+- 远控抓屏/注入真机实现与文件传输 UX。
 - Win/macOS 数据面的真机验证。
 
 ## 构建与使用

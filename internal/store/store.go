@@ -75,6 +75,9 @@ func DefaultDir(override string) (string, error) {
 
 func statePath(dir string) string { return filepath.Join(dir, "state.json") }
 
+// RemoveState deletes the enrollment state file (logout).
+func RemoveState(dir string) error { return os.Remove(statePath(dir)) }
+
 // ResolvePanelURL picks the panel address for login/register.
 // The default address IS the environment variable
 // POLARIS_PANEL_URL: deployments set it once, and changing
