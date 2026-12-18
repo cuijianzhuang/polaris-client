@@ -112,20 +112,21 @@ func loadDir(override string) (string, *store.State, error) {
 
 func cmdRegister(args []string) error {
 	fs := flag.NewFlagSet("register", flag.ExitOnError)
-	panelURL := fs.String("panel", defaultPanelURL, "panel base URL (include any secret admin path prefix)")
+	panelURL := fs.String("panel", "", "panel base URL (include any secret admin path prefix); default: stored address, else the build's baked default")
 	code := fs.String("code", "", "registration code from the user center or admin")
 	name := fs.String("name", "", "device name (default: hostname)")
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
-	if *panelURL == "" {
-		return fmt.Errorf("--panel is required (this build has no default panel baked in)")
-	}
-	if *code == "" {
-		return fmt.Errorf("--code is required")
-	}
 	dir, st, err := loadDir(*dirF)
 	if err != nil {
 		return err
+	}
+	*panelURL = store.ResolvePanelURL(*panelURL, st.PanelURL, defaultPanelURL)
+	if *panelURL == "" {
+		return fmt.Errorf("no panel address: pass --panel, set one with panel-url, or use a build with a baked default")
+	}
+	if *code == "" {
+		return fmt.Errorf("--code is required")
 	}
 	if *name == "" {
 		*name, _ = os.Hostname()
@@ -179,18 +180,19 @@ func saveEnrollment(dir string, st *store.State, panelURL string, resp *panel.Re
 
 func cmdLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	panelURL := fs.String("panel", defaultPanelURL, "panel base URL")
+	panelURL := fs.String("panel", "", "panel base URL; default: stored address, else the build's baked default")
 	name := fs.String("name", "", "device name (default: hostname)")
 	paste := fs.Bool("paste", false, "do not open a browser; print the URL and read the code from stdin")
 	timeout := fs.Duration("timeout", 5*time.Minute, "how long to wait for browser approval")
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
-	if *panelURL == "" {
-		return fmt.Errorf("--panel is required (this build has no default panel baked in)")
-	}
 	dir, st, err := loadDir(*dirF)
 	if err != nil {
 		return err
+	}
+	*panelURL = store.ResolvePanelURL(*panelURL, st.PanelURL, defaultPanelURL)
+	if *panelURL == "" {
+		return fmt.Errorf("no panel address: pass --panel, set one with panel-url, or use a build with a baked default")
 	}
 	if *name == "" {
 		*name, _ = os.Hostname()
@@ -265,7 +267,9 @@ func cmdPanelURL(args []string) error {
 		return err
 	}
 	fmt.Printf("panel address updated to %s\n", raw)
-	fmt.Println("note: the device token was issued by the previous panel; if this is a different panel (not a migration of it), run login/register again.")
+	if st.DeviceToken != "" {
+		fmt.Println("note: the device token was issued by the previous panel; if this is a different panel (not a migration of it), run login/register again.")
+	}
 	return nil
 }
 
