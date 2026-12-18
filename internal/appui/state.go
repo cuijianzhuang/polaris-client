@@ -27,6 +27,9 @@ type Snapshot struct {
 	OVPN       bool
 	Preferred  string
 	Mesh       []store.MeshStatus
+
+	// EnrollStatus is filled in by Service (last login attempt).
+	EnrollStatus string `json:"enrollStatus,omitempty"`
 }
 
 func LoadSnapshot(dir string) Snapshot {

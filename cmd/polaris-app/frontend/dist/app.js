@@ -1,0 +1,270 @@
+// Polaris Client UI. Talks to Go via Wails bindings
+// (window.go.main.App); without bindings it renders mock data so
+// the design can be reviewed in a plain browser.
+const A = (window.go && window.go.main && window.go.main.App) || null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const MOCK = {
+  enrolled: true, username: "cui", deviceName: "home-pc",
+  panelURL: "https://polaris.cuijianzhuang.com", suspended: false,
+  proxyMode: "tun", proxySet: true, ovpn: false, preferred: "ib1",
+  mesh: [
+    { inboundId: "ib1", tag: "Tokyo", up: true, peers: 3, directPeers: 1, hubRTTMillis: 47, lastHandshakeAt: Math.floor(Date.now() / 1000) - 42 },
+    { inboundId: "ib2", tag: "HongKong", up: false, peers: 0, directPeers: 0, hubRTTMillis: 0, lastHandshakeAt: 0 },
+  ],
+};
+const MOCK_HOSTS = [
+  { userId: "u1", username: "cui", deviceId: "d1", deviceName: "家中电脑", online: true },
+  { userId: "u1", username: "cui", deviceId: "d2", deviceName: "MacBook", online: false },
+];
+let snap = null, settings = null, lastSync = null;
+
+function ago(unix) {
+  if (!unix) return "—";
+  const d = Math.max(0, Math.floor(Date.now() / 1000) - unix);
+  if (d < 60) return d + " 秒前";
+  if (d < 3600) return Math.floor(d / 60) + " 分钟前";
+  return Math.floor(d / 3600) + " 小时前";
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+/* ---------- rendering ---------- */
+function render() {
+  if (!snap) return;
+  // sidebar user card
+  $("ucAvatar").textContent = snap.enrolled ? (snap.username || "?")[0].toUpperCase() : "?";
+  $("ucName").textContent = snap.enrolled ? snap.username : "未登录";
+  $("ucSub").textContent = snap.enrolled ? snap.deviceName + " · 已登记" : "点此登录";
+  $("umAvatar").textContent = $("ucAvatar").textContent;
+  $("umName").textContent = $("ucName").textContent;
+  $("umPlan").textContent = snap.enrolled ? snap.deviceName + " · " + snap.panelURL.replace(/^https?:\/\//, "") : "—";
+  $("ovPanel").textContent = snap.panelURL || "未配置面板";
+  $("btnSuspend").textContent = snap.suspended ? "恢复全部" : "暂停全部";
+  // hero
+  const up = (snap.mesh || []).filter((m) => m.up);
+  const first = up[0];
+  if (first) {
+    $("heroTitle").innerHTML = "组网已连接 <span class='tag'>" + esc(first.tag) + " 节点</span>";
+    $("heroSub").textContent = "对端 " + first.peers + " · 直连 " + first.directPeers + " · 握手 " + ago(first.lastHandshakeAt);
+    $("stRTT").innerHTML = first.hubRTTMillis ? first.hubRTTMillis + " <i>ms</i>" : "—";
+    $("stPeers").textContent = (snap.mesh || []).reduce((n, m) => n + (m.up ? 1 : 0), 0) + " 入站";
+    $("stDirect").textContent = first.directPeers + " 条";
+  } else {
+    $("heroTitle").textContent = "组网未连接";
+    $("heroSub").textContent = snap.enrolled ? "等待 daemon 同步" : "先在账户页登录";
+    $("stRTT").textContent = "—"; $("stPeers").textContent = "—"; $("stDirect").textContent = "—";
+  }
+  $("dotMesh").className = "dot" + (first ? " on" : "");
+  $("modMeshSt").textContent = first ? "运行中" : "未连接";
+  $("modMeshTx").textContent = "WireGuard 中心组网，入站 " + (snap.mesh || []).length + " 个。";
+  $("modMeshL").textContent = first ? "节点 " + first.tag : "—";
+  $("modMeshR").textContent = first ? "握手 " + ago(first.lastHandshakeAt) : "—";
+  const pm = snap.proxyMode === "tun" ? "TUN" : "系统代理";
+  $("dotProxy").className = "dot" + (snap.proxySet ? " on" : "");
+  $("modProxySt").textContent = snap.proxySet ? "运行中" : "未配置";
+  $("modProxyTx").textContent = "sing-box · " + pm + " 模式" + (snap.proxySet ? "，订阅已配置。" : "，登录后自动获取订阅。");
+  $("modProxyL").textContent = "模式 " + pm;
+  $("modProxyR").textContent = snap.proxySet ? "订阅已同步" : "—";
+  $("dotOVPN").className = "dot" + (snap.ovpn ? " on" : "");
+  $("modOVPNSt").textContent = snap.ovpn ? "已配置" : "未启用";
+  $("modOVPNTx").textContent = snap.ovpn ? "profile 已配置，随组网状态自动连接。" : "未配置 profile（CLI: polaris-client ovpn set-profile）。";
+  $("modOVPNR").textContent = snap.ovpn ? "就绪" : "—";
+  // device rows
+  $("devRows").innerHTML = (snap.mesh || []).length
+    ? snap.mesh.map((m) => `<div class="drow"><span class="ic">▦</span><div><b>${esc(m.tag)}</b><small>${m.up ? "已连接" : "未连接"} · 对端 ${m.peers}</small></div><span class="tag ${m.up ? "green" : "gray"}">${m.up ? "在线" : "离线"}</span><div class="mid"><b>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : "—"}</b><br>握手 ${ago(m.lastHandshakeAt)}</div></div>`).join("")
+    : `<div class="drow"><div><b>暂无组网状态</b><small>daemon 未运行或未登录</small></div></div>`;
+  // mesh page
+  $("nodeCards").innerHTML = (snap.mesh || []).map((m) => {
+    const using = snap.preferred === m.inboundId;
+    return `<div class="card mod"><div class="top"><b style="font-size:14.5px">${esc(m.tag)}</b>${using ? '<span class="tag">使用中</span>' : ""}<span class="st"><span class="dot${m.up ? " on" : ""}"></span>${m.up ? "已连接" : "未连接"}</span></div>
+      <p>对端 ${m.peers} · 直连 ${m.directPeers} · 握手 ${ago(m.lastHandshakeAt)}</p>
+      <div class="row2"><span>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : ""}</span>${using ? "<span>已钉住</span>" : `<button class="btn" data-pin="${esc(m.inboundId)}">切换到此节点</button>`}</div></div>`;
+  }).join("");
+  document.querySelectorAll("[data-pin]").forEach((b) => b.onclick = async () => { await call("SetPreferredInbound", b.dataset.pin); refresh(); });
+  $("meshPrefInfo").textContent = snap.preferred ? "已钉住节点（在上方卡片切换）" : "自动（第一个可用节点）";
+  // proxy page
+  document.querySelectorAll("#proxySeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === snap.proxyMode));
+  $("proxyModeNow").textContent = pm;
+  $("proxySub").textContent = snap.proxySet ? "已配置（登录后自动获取）" : "未配置";
+  // account
+  $("acctCard").innerHTML = snap.enrolled
+    ? `<div class="kv"><span class="k">用户</span><span class="v">${esc(snap.username)}</span></div>
+       <div class="kv"><span class="k">设备</span><span class="v">${esc(snap.deviceName)}</span></div>
+       <div class="kv"><span class="k">面板</span><span class="v">${esc(snap.panelURL)}</span></div>`
+    : `<div class="kv"><span class="k">状态</span><span class="v">未登录</span></div>`;
+  $("loginBox").style.display = snap.enrolled ? "none" : "block";
+  if (snap.enrollStatus) $("enrollStat").textContent = snap.enrollStatus;
+  $("setPanel").textContent = (snap.panelURL || "—").replace(/^https?:\/\//, "");
+  lastSync = new Date();
+  $("umSyncAt").textContent = "刚刚";
+}
+
+async function call(name, ...args) {
+  if (!A) return undefined;
+  try { return await A[name](...args); } catch (e) { toast(String(e)); }
+}
+
+async function refresh() {
+  const s = A ? await call("Snapshot") : MOCK;
+  if (s) { snap = s; render(); }
+  const pend = A ? await call("Pending") : (window.__mockPending || []);
+  renderPending(pend || []);
+}
+
+function renderPending(pend) {
+  const bdg = $("rdBadge");
+  bdg.textContent = pend.length; bdg.classList.toggle("show", pend.length > 0);
+  $("reqList").innerHTML = pend.map((id) => `
+    <div class="req show"><span class="ic">▣</span>
+      <div><b>控制请求 ${esc(id)}</b><p>来自你的设备 · 30 秒内确认，超时自动拒绝</p></div>
+      <div class="acts"><button class="btn" data-rej="${esc(id)}">拒绝</button><button class="btn primary" data-acc="${esc(id)}">接受</button></div>
+    </div>`).join("");
+  document.querySelectorAll("[data-acc]").forEach((b) => b.onclick = async () => { await call("RespondPending", b.dataset.acc, true); refresh(); });
+  document.querySelectorAll("[data-rej]").forEach((b) => b.onclick = async () => { await call("RespondPending", b.dataset.rej, false); refresh(); });
+}
+
+async function refreshHosts() {
+  const hosts = A ? await call("RDHosts") : (snap && snap.enrolled ? MOCK_HOSTS : []);
+  if (!hosts) return;
+  $("hostCards").innerHTML = hosts.map((h) => `
+    <div class="card mod"><div class="top"><span class="ic">▣</span><b>${esc(h.deviceName)}</b><span class="st"><span class="dot${h.online ? " on" : ""}"></span>${h.online ? "在线" : "离线"}</span></div>
+      <p>${esc(h.username)} 的设备</p>
+      <div class="row2"><span>${h.online ? "可发起会话" : "离线不可连接"}</span><button class="btn primary" data-conn="${esc(h.userId)}|${esc(h.deviceId)}|${esc(h.deviceName)}" ${h.online ? "" : "disabled"}>连接</button></div></div>`).join("");
+  document.querySelectorAll("[data-conn]").forEach((b) => b.onclick = () => connect(b.dataset.conn.split("|")));
+}
+
+/* ---------- session ---------- */
+let curSession = null, sessTimer = null;
+async function connect([uid, did, name]) {
+  const id = A ? await call("RDConnect", uid, did) : "mock-session";
+  if (!id) return;
+  curSession = id;
+  $("sessTitle").textContent = "远程桌面 — " + name;
+  $("sessStat").textContent = "等待对方同意…";
+  $("session").classList.add("open");
+  clearInterval(sessTimer);
+  sessTimer = setInterval(async () => {
+    const st = A ? await call("RDSessionStatus", id) : "active";
+    if (st) $("sessStat").textContent = "状态：" + st;
+    if (["rejected", "ended", "expired"].includes(st)) { clearInterval(sessTimer); }
+  }, 2000);
+}
+$("btnSessEnd").onclick = async () => {
+  clearInterval(sessTimer);
+  if (curSession && A) await call("RDEnd", curSession);
+  curSession = null;
+  $("session").classList.remove("open");
+};
+$("tbClip").onclick = () => toast("剪贴板发送在真机抓屏批次接入");
+$("tbKey").onclick = () => toast("组合键发送在真机抓屏批次接入");
+$("tbMouse").onclick = () => toast("鼠标发送在真机抓屏批次接入");
+
+/* ---------- wiring ---------- */
+document.querySelectorAll("#nav a").forEach((a) => a.onclick = () => {
+  document.querySelectorAll("#nav a").forEach((x) => x.classList.toggle("on", x === a));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "view-" + a.dataset.view));
+  if (a.dataset.view === "rd") refreshHosts();
+});
+$("userCard").onclick = (e) => { e.stopPropagation(); $("userMenu").classList.toggle("open"); };
+document.addEventListener("click", (e) => { if (!$("userMenu").contains(e.target)) $("userMenu").classList.remove("open"); });
+$("umPanel").onclick = async () => { if (A) await call("OpenPanel"); else toast("浏览器打开面板（演示）"); };
+$("umSync").onclick = async () => { await refresh(); await refreshHosts(); toast("已同步"); };
+$("umUpdate").onclick = async () => {
+  const v = A ? await call("CheckUpdate") : "";
+  toast(v ? "有新版本 " + v + "（用安装包或面板分发更新）" : "已是最新版本");
+};
+$("umLogout").onclick = async () => {
+  if (!confirm("退出登录并吊销本机设备令牌？")) return;
+  await call("Logout"); refresh();
+};
+$("btnSuspend").onclick = async () => { await call("SetSuspended", !(snap && snap.suspended)); if (!A && snap) snap.suspended = !snap.suspended; refresh(); };
+document.querySelectorAll("#proxySeg button").forEach((b) => b.onclick = async () => { await call("SetProxyMode", b.dataset.m); if (!A) MOCK.proxyMode = b.dataset.m; refresh(); });
+
+/* switches + segmented helpers */
+function wireSwitch(id, get, set) {
+  const el = $(id);
+  const paint = () => el.classList.toggle("on", !!get());
+  el.onclick = async () => { await set(!get()); paint(); };
+  paint();
+  return paint;
+}
+function wireSeg(id, get, set) {
+  const paint = () => document.querySelectorAll("#" + id + " button").forEach((b) => b.classList.toggle("on", b.dataset.m === get()));
+  document.querySelectorAll("#" + id + " button").forEach((b) => b.onclick = async () => { await set(b.dataset.m); paint(); });
+  paint();
+  return paint;
+}
+
+/* RD settings */
+let rdCfg = { allowHost: false, consentMode: "confirm" };
+async function loadRD() {
+  const c = A ? await call("RDConfig") : rdCfg;
+  if (c) rdCfg = c;
+  $("rdStat").textContent = rdCfg.allowHost ? "本机可被控 · " + rdCfg.consentMode : "本机不可被控";
+}
+wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); loadRD(); });
+wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => { rdCfg.consentMode = m; await call("SetRDConfig", rdCfg.allowHost, m); loadRD(); });
+
+/* account */
+$("btnLogin").onclick = async () => {
+  const p = $("inPanel").value.trim(), n = $("inName").value.trim();
+  if (!p || !n) { toast("先填面板地址和设备名"); return; }
+  await call("SavePanelURL", p);
+  await call("EnrollBrowser", p, n);
+  $("enrollStat").textContent = "已打开浏览器，等待授权…";
+};
+$("btnCode").onclick = async () => {
+  const p = $("inPanel").value.trim(), n = $("inName").value.trim(), c = $("inCode").value.trim();
+  if (!p || !n || !c) { toast("面板地址、设备名、登记码都要填"); return; }
+  await call("EnrollCode", p, n, c);
+  $("enrollStat").textContent = "登记中…";
+};
+
+/* settings */
+function applyTheme() {
+  const t = settings ? settings.theme : "system";
+  const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+async function loadSettings() {
+  settings = A ? await call("Settings") : { autoStart: true, closeToTray: true, theme: "system", trayStatus: true, autoCheckUpdate: true };
+  applyTheme();
+  paintSettings();
+}
+async function saveSettings() { await call("SaveSettings", settings); applyTheme(); }
+let paintSettings = () => {};
+paintSettings = () => {
+  if (!settings) return;
+  $("swAutoStart").classList.toggle("on", !!settings.autoStart);
+  $("swTray").classList.toggle("on", !!settings.trayStatus);
+  $("swUpd").classList.toggle("on", !!settings.autoCheckUpdate);
+  document.querySelectorAll("#segClose button").forEach((b) => b.classList.toggle("on", (b.dataset.m === "tray") === !!settings.closeToTray));
+  document.querySelectorAll("#segTheme button").forEach((b) => b.classList.toggle("on", b.dataset.m === settings.theme));
+};
+$("swAutoStart").onclick = async () => { settings.autoStart = !settings.autoStart; await saveSettings(); paintSettings(); };
+$("swTray").onclick = async () => { settings.trayStatus = !settings.trayStatus; await saveSettings(); paintSettings(); };
+$("swUpd").onclick = async () => { settings.autoCheckUpdate = !settings.autoCheckUpdate; await saveSettings(); paintSettings(); };
+document.querySelectorAll("#segClose button").forEach((b) => b.onclick = async () => { settings.closeToTray = b.dataset.m === "tray"; await saveSettings(); paintSettings(); });
+document.querySelectorAll("#segTheme button").forEach((b) => b.onclick = async () => { settings.theme = b.dataset.m; await saveSettings(); paintSettings(); });
+$("btnCheckUpd").onclick = () => $("umUpdate").onclick();
+
+/* boot */
+(async () => {
+  const url = A ? await call("PanelURL") : MOCK.panelURL;
+  if (url) $("inPanel").value = url;
+  $("inName").value = "home-pc";
+  const ver = A ? await call("Version") : "v0.1.4";
+  $("setVer").textContent = ver; $("umVer").textContent = ver;
+  const dir = A ? await call("DataDir") : "~/Library/Application Support/PolarisClient";
+  $("setDir").textContent = dir;
+  await loadSettings();
+  await loadRD();
+  await refresh();
+  await refreshHosts();
+  setInterval(refresh, 3000);
+  setInterval(refreshHosts, 15000);
+})();

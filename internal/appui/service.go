@@ -1,0 +1,311 @@
+package appui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/login"
+	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/rd"
+	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
+	"github.com/cuijianzhuang/polaris-client/internal/store"
+)
+
+// Service is the toolkit-free backend of the desktop app (Wails
+// binds the App wrapper around it). All state lives in the shared
+// client directory, same files the daemon and CLI use.
+type Service struct {
+	Dir     string
+	Version string
+
+	mu       sync.Mutex
+	enroll   string // last enrollment status line
+	sessions map[string]string
+}
+
+func NewService(dir, version string) *Service {
+	return &Service{Dir: dir, Version: version, sessions: map[string]string{}}
+}
+
+// --- snapshot & simple actions ---
+
+func (s *Service) Snapshot() Snapshot {
+	snap := LoadSnapshot(s.Dir)
+	s.mu.Lock()
+	snap.EnrollStatus = s.enroll
+	s.mu.Unlock()
+	return snap
+}
+
+func (s *Service) SetSuspended(v bool) {
+	if v {
+		_ = os.WriteFile(store.SuspendedPath(s.Dir), []byte("1"), 0o644)
+	} else {
+		_ = os.Remove(store.SuspendedPath(s.Dir))
+	}
+}
+
+func (s *Service) SetProxyMode(mode string) error {
+	if mode != "system" && mode != "tun" {
+		return fmt.Errorf("unknown proxy mode %q", mode)
+	}
+	return store.SetProxyMode(s.Dir, mode)
+}
+
+func (s *Service) SetPreferredInbound(id string) error {
+	return store.SetPreferredInbound(s.Dir, id)
+}
+
+func (s *Service) PanelURL() string {
+	st, _ := store.Load(s.Dir)
+	return store.ResolvePanelURL("", st.PanelURL, "")
+}
+
+func (s *Service) SavePanelURL(v string) error {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return fmt.Errorf("empty panel address")
+	}
+	st, _ := store.Load(s.Dir)
+	if st == nil {
+		st = &store.State{}
+	}
+	st.PanelURL = v
+	return store.Save(s.Dir, st)
+}
+
+// --- enrollment ---
+
+func (s *Service) setEnroll(msg string) {
+	s.mu.Lock()
+	s.enroll = msg
+	s.mu.Unlock()
+}
+
+func (s *Service) saveEnroll(panelURL string, resp *panel.RegisterResponse, kp identity.KeyPair, psk, name, fp string) error {
+	st, _ := store.Load(s.Dir)
+	if st == nil {
+		st = &store.State{}
+	}
+	st.PanelURL = panelURL
+	st.DeviceToken = resp.DeviceToken
+	st.UserID = resp.UserID
+	st.Username = resp.Username
+	st.DeviceID = resp.DeviceID
+	st.DeviceName = name
+	st.PrivateKey = kp.PrivateKey
+	st.PublicKey = kp.PublicKey
+	st.PSK = psk
+	st.Fingerprint = fp
+	st.Platform = runtime.GOOS
+	return store.Save(s.Dir, st)
+}
+
+// EnrollBrowser runs the browser authorization flow (blocks until
+// approval or timeout); call it from a goroutine in the UI layer.
+func (s *Service) EnrollBrowser(panelURL, name string) {
+	s.setEnroll("已打开浏览器，等待授权…")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	kp, err := identity.GenerateKeyPair()
+	var psk, fp string
+	if err == nil {
+		psk, err = identity.GeneratePSK()
+	}
+	if err == nil {
+		fp, err = identity.Fingerprint(kp.PublicKey)
+	}
+	var code string
+	if err == nil {
+		code, err = login.Flow(ctx, panelURL, name, runtime.GOOS, kp.PublicKey, 5*time.Minute)
+	}
+	if err == nil {
+		var resp *panel.RegisterResponse
+		resp, err = panel.New(panelURL, "").AuthExchange(ctx, panel.RegisterRequest{
+			Code: code, PublicKey: kp.PublicKey, PresharedKey: psk, DeviceName: name, Platform: runtime.GOOS,
+		})
+		if err == nil {
+			err = s.saveEnroll(panelURL, resp, kp, psk, name, fp)
+		}
+	}
+	if err != nil {
+		s.setEnroll("登录失败：" + err.Error())
+		return
+	}
+	s.setEnroll("登录成功")
+}
+
+// EnrollCode registers with a one-time registration code.
+func (s *Service) EnrollCode(panelURL, name, code string) {
+	s.setEnroll("登记中…")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	kp, err := identity.GenerateKeyPair()
+	var psk, fp string
+	if err == nil {
+		psk, err = identity.GeneratePSK()
+	}
+	if err == nil {
+		fp, err = identity.Fingerprint(kp.PublicKey)
+	}
+	if err == nil {
+		var resp *panel.RegisterResponse
+		resp, err = panel.New(panelURL, "").Register(ctx, panel.RegisterRequest{
+			Code: code, PublicKey: kp.PublicKey, PresharedKey: psk, DeviceName: name, Platform: runtime.GOOS,
+		})
+		if err == nil {
+			err = s.saveEnroll(panelURL, resp, kp, psk, name, fp)
+		}
+	}
+	if err != nil {
+		s.setEnroll("登记失败：" + err.Error())
+		return
+	}
+	s.setEnroll("登记成功")
+}
+
+func (s *Service) Logout() error {
+	st, _ := store.Load(s.Dir)
+	if st != nil && st.DeviceToken != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		_ = panel.New(st.PanelURL, st.DeviceToken).Logout(ctx)
+		cancel()
+	}
+	return store.RemoveState(s.Dir)
+}
+
+// --- remote desktop ---
+
+func (s *Service) RDConfig() rd.Config {
+	cfg, _ := rd.LoadConfig(s.Dir)
+	return cfg
+}
+
+func (s *Service) SetRDConfig(allow bool, mode string) error {
+	cfg, _ := rd.LoadConfig(s.Dir)
+	cfg.AllowHost = allow
+	if mode != "" {
+		cfg.ConsentMode = mode
+	}
+	return rd.SaveConfig(s.Dir, cfg)
+}
+
+func (s *Service) Pending() []string { return PendingSessions(s.Dir) }
+
+func (s *Service) RespondPending(sessionID string, accept bool) error {
+	v := "reject"
+	if accept {
+		v = "accept"
+	}
+	return os.WriteFile(rd.DecisionPath(s.Dir, sessionID), []byte(v), 0o600)
+}
+
+func (s *Service) client() (*panel.Client, error) {
+	st, err := store.Load(s.Dir)
+	if err != nil || st.DeviceToken == "" {
+		return nil, fmt.Errorf("not enrolled")
+	}
+	return panel.New(st.PanelURL, st.DeviceToken), nil
+}
+
+func (s *Service) RDHosts() ([]panel.RDHost, error) {
+	cli, err := s.client()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cli.RDHosts(ctx)
+}
+
+// RDConnect creates a session and tracks its status from the panel
+// inbox in the background; RDSessionStatus reads the latest state.
+func (s *Service) RDConnect(hostUserID, hostDeviceID string) (string, error) {
+	cli, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{HostUserID: hostUserID, HostDeviceID: hostDeviceID})
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.sessions[sess.ID] = sess.Status
+	s.mu.Unlock()
+	go s.watchSession(cli, sess.ID)
+	return sess.ID, nil
+}
+
+func (s *Service) watchSession(cli *panel.Client, id string) {
+	deadline := time.Now().Add(3 * time.Minute)
+	since := ""
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		inbox, err := cli.RDInbox(ctx, since, 10)
+		cancel()
+		if err != nil {
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		since = inbox.Version
+		for _, ev := range inbox.Events {
+			if ev.Type == "session_update" && ev.Session.ID == id {
+				s.mu.Lock()
+				s.sessions[id] = ev.Session.Status
+				s.mu.Unlock()
+				switch ev.Session.Status {
+				case "active", "rejected", "ended", "expired":
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Service) RDSessionStatus(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[id]
+}
+
+func (s *Service) RDEnd(id string) {
+	cli, err := s.client()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = cli.RDEndSession(ctx, id, "closed from app")
+}
+
+// --- updates ---
+
+// CheckUpdate asks the panel's client-update feed for a newer
+// release of the client binaries (same feed the daemon watches).
+func (s *Service) CheckUpdate() (string, error) {
+	cli, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	feed, err := cli.ClientUpdate(ctx)
+	if err != nil {
+		return "", err
+	}
+	if feed == nil || feed.Version == "" {
+		return "", nil
+	}
+	if selfupdate.Available(s.Version, feed) != nil {
+		return feed.Version, nil
+	}
+	return "", nil
+}

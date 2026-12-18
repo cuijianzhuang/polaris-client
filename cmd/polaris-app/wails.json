@@ -1,0 +1,1 @@
+{"$schema":"https://wails.io/schemas/config.v2.json","author":{"name":"cuijianzhuang"},"frontend:build":"","frontend:dev:serverUrl":"","frontend:dev:watcher":"","frontend:install":"","info":{"comments":"Polaris unified client (mesh + proxy + remote desktop)","productName":"Polaris Client","productVersion":"0.1.4"},"name":"polaris-app","outputfilename":"polaris-app"}

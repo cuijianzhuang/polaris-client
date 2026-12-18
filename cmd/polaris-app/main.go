@@ -1,36 +1,49 @@
-//go:build gui
-
-// polaris-app is the native desktop shell (window + tray) for
-// the Polaris client. It is a separate binary behind the gui
-// build tag: Fyne needs CGO, and the headless polaris-client
-// binary must stay CGO-free for cross builds. Release jobs
-// build this on native runners (or fyne-cross) with -tags gui.
+// Command polaris-app is the desktop shell (Wails + system
+// webview) for the Polaris client. The UI is the approved
+// Apple-aesthetic prototype implemented as HTML/CSS/JS in
+// frontend/dist; all logic lives in internal/appui.Service,
+// shared state files with the daemon and CLI.
 package main
 
 import (
-	"flag"
-	"fmt"
+	"embed"
+	"log"
 	"os"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 
 	"github.com/cuijianzhuang/polaris-client/internal/appui"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
 )
 
+//go:embed all:frontend/dist
+var assets embed.FS
+
 var version = "dev"
 
 func main() {
-	dirF := flag.String("config-dir", "", "state directory (default: the same directory the daemon uses)")
-	flag.Parse()
-	// Share the daemon/CLI state directory so the window and the
-	// background process always see the same enrollment.
-	dir, err := store.DefaultDir(*dirF)
+	dir, err := store.DefaultDir(os.Getenv("POLARIS_CLIENT_DIR"))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	app := NewApp(appui.NewService(dir, version))
+	err = wails.Run(&options.App{
+		Title:     "Polaris Client",
+		Width:     1080,
+		Height:    700,
+		MinWidth:  900,
+		MinHeight: 600,
+		AssetServer: &assetserver.Options{
+			Assets: assets,
+		},
+		OnStartup: app.startup,
+		Bind: []interface{}{
+			app,
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
-	appui.Run(dir, version)
 }
