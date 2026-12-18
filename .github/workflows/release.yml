@@ -180,7 +180,14 @@ jobs:
 
   desktop-macos:
     needs: publish
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
@@ -191,7 +198,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
           mkdir -p "PolarisClient.app/Contents/MacOS"
-          go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "PolarisClient.app/Contents/MacOS/polaris-app" ./cmd/polaris-app
+          GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w -X main.version=${ver}" -o "PolarisClient.app/Contents/MacOS/polaris-app" ./cmd/polaris-app
           cat > "PolarisClient.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -204,12 +211,12 @@ jobs:
             <key>LSMinimumSystemVersion</key><string>11.0</string>
           </dict></plist>
           PLIST
-          tar -czf "polaris-app-${ver}-macos-arm64.tar.gz" PolarisClient.app
+          tar -czf "polaris-app-${ver}-macos-${{ matrix.arch }}.tar.gz" PolarisClient.app
       - name: upload to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${GITHUB_REF_NAME}" polaris-app-*-macos-arm64.tar.gz --repo "${GITHUB_REPOSITORY}" --clobber
+        run: gh release upload "${GITHUB_REF_NAME}" polaris-app-*-macos-${{ matrix.arch }}.tar.gz --repo "${GITHUB_REPOSITORY}" --clobber
 
   desktop-linux:
     needs: publish
