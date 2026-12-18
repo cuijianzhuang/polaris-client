@@ -97,6 +97,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
 		go d.watchUpdates(ctx)
+		go d.syncMe(ctx)
 		go d.syncDNS(ctx)
 		go d.runOVPN(ctx)
 		go d.probeNAT(ctx)
@@ -453,6 +454,36 @@ func stripCIDR(addr string) string {
 		return addr[:i]
 	}
 	return addr
+}
+
+// syncMe keeps the cached plan & entitlements (me.json) fresh:
+// the desktop app renders the account's plan, traffic and
+// remote-desktop entitlement from it. Best-effort — an older
+// panel without the endpoint just leaves the previous copy.
+func (d *Daemon) syncMe(ctx context.Context) {
+	fetch := func() {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		me, err := d.Client.Me(cctx)
+		if err != nil || me == nil {
+			return
+		}
+		_ = store.WriteMeInfo(d.Dir, store.MeInfo{
+			UserID: me.UserID, Username: me.Username, AccountExpiresAt: me.AccountExpiresAt,
+			PlanName: me.Plan.Name, PlanNext: me.Plan.Next, PlanStatus: me.Plan.Status,
+			PlanUploadBytes: me.Plan.UploadBytes, PlanDownloadBytes: me.Plan.DownloadBytes,
+			PlanTotalBytes: me.Plan.TotalBytes, PlanExpiresAt: me.Plan.ExpiresAt, PlanSpeedNote: me.Plan.SpeedNote,
+			RemoteDesktop: me.Entitlements.RemoteDesktop, RemoteDesktopMaxSessions: me.Entitlements.RemoteDesktopMaxSessions,
+			FetchedAt: time.Now().Unix(),
+		})
+	}
+	fetch()
+	for {
+		if !sleepCtx(ctx, 5*time.Minute) {
+			return
+		}
+		fetch()
+	}
 }
 
 // watchUpdates polls the panel's client-update feed and logs a

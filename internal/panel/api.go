@@ -284,6 +284,52 @@ func (c *Client) Inbounds(ctx context.Context) (*InboundsResponse, error) {
 	return &out, nil
 }
 
+// MePlan is the plan summary of the device-token's user, in the
+// same shape the user-center dashboard shows: traffic counters,
+// the plan's own expiry and the speed note. TotalBytes 0 means
+// unlimited traffic; ExpiresAt 0 means the plan does not expire.
+type MePlan struct {
+	Name          string `json:"name"`
+	Next          string `json:"next"`
+	Status        string `json:"status"`
+	UploadBytes   int64  `json:"uploadBytes"`
+	DownloadBytes int64  `json:"downloadBytes"`
+	TotalBytes    int64  `json:"totalBytes"`
+	ExpiresAt     int64  `json:"expiresAt"`
+	SpeedNote     string `json:"speedNote"`
+}
+
+// MeEntitlements carries the feature entitlements the client
+// gates its modules on. The panel still enforces everything
+// server-side; this is for display and for not offering actions
+// the account cannot use.
+type MeEntitlements struct {
+	RemoteDesktop            bool `json:"remoteDesktop"`
+	RemoteDesktopMaxSessions int  `json:"remoteDesktopMaxSessions"`
+}
+
+// MeResponse is GET /wg-client/me: who this device belongs to,
+// their plan and their entitlements.
+type MeResponse struct {
+	UserID           string         `json:"userId"`
+	Username         string         `json:"username"`
+	AccountExpiresAt int64          `json:"accountExpiresAt"` // unix seconds, 0 = never
+	Plan             MePlan         `json:"plan"`
+	Entitlements     MeEntitlements `json:"entitlements"`
+	ServerTime       int64          `json:"serverTime"`
+}
+
+// Me fetches the plan & entitlements of the enrolled user. Panels
+// older than the /wg-client/me endpoint answer 404; callers treat
+// any error as "no info yet" and keep the last cached copy.
+func (c *Client) Me(ctx context.Context) (*MeResponse, error) {
+	var out MeResponse
+	if err := c.do(ctx, http.MethodGet, "/wg-client/me", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ReportEndpoints publishes this device's endpoint candidates.
 func (c *Client) ReportEndpoints(ctx context.Context, r EndpointsRequest) error {
 	return c.do(ctx, http.MethodPost, "/wg-client/endpoints", r, nil)
