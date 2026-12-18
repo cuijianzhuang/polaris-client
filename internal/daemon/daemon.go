@@ -347,7 +347,8 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 	host := &rd.HostServer{
 		OurPrivateB64: d.State.PrivateKey,
 		OurDeviceID:   d.State.DeviceID,
-		Injector:      rd.LogInjector{Logf: d.log.Printf},
+		Injector:      rd.NewInjector(d.log.Printf),
+		Source:        rd.NewScreenSource(d.Dir, d.log.Printf),
 		Logf:          d.log.Printf,
 		LookupPeer: func(sessionID string) (string, string, bool) {
 			a, ok := accepted[sessionID]

@@ -12,6 +12,7 @@ import (
 
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 // HandshakePort is where the host listens for session handshakes
@@ -203,6 +204,7 @@ type HostServer struct {
 	OurDeviceID   string
 	LookupPeer    func(sessionID string) (controllerDeviceID, controllerPublicB64 string, ok bool)
 	Injector      Injector
+	Source        VideoSource // nil = placeholder video (tests, unsupported hosts)
 	TunnelIPs     []string
 	Logf          func(format string, args ...any)
 	OnSession     func(sessionID string, sess *Session)
@@ -264,15 +266,28 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 			sess.wireDataChannel(dc)
 		}
 	})
-	// Placeholder video source: the capture seam. Sends one tiny
-	// RTP packet per second so the transport path is exercised
-	// end to end; real frames arrive with the DXGI source.
-	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "screen", "polaris-rd")
-	if err != nil {
-		return
-	}
-	if _, err := pc.AddTrack(track); err != nil {
-		return
+	// Video: a real capture source when the host has one
+	// (sample track), else the placeholder source, which sends
+	// one tiny RTP packet per second so the transport path is
+	// exercised end to end.
+	var sampleTrack *webrtc.TrackLocalStaticSample
+	var rtpTrack *webrtc.TrackLocalStaticRTP
+	if h.Source != nil {
+		sampleTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "screen", "polaris-rd")
+		if err != nil {
+			return
+		}
+		if _, err := pc.AddTrack(sampleTrack); err != nil {
+			return
+		}
+	} else {
+		rtpTrack, err = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "screen", "polaris-rd")
+		if err != nil {
+			return
+		}
+		if _, err := pc.AddTrack(rtpTrack); err != nil {
+			return
+		}
 	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: msg.Offer}); err != nil {
 		return
@@ -296,21 +311,45 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		h.logf("rd: session %s did not connect: %v", msg.SessionID, err)
 		return
 	}
-	go func() {
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		seq := uint16(0)
-		for range t.C {
-			if sess.closed.Load() {
-				return
+	if sampleTrack != nil {
+		srcCtx, stopSource := context.WithCancel(ctx)
+		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+			switch state {
+			case webrtc.PeerConnectionStateClosed, webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateDisconnected:
+				stopSource()
 			}
-			seq++
-			_ = track.WriteRTP(&rtp.Packet{
-				Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(time.Now().Unix())},
-				Payload: []byte{0x00, 0x00, 0x00, 0x01, 0x67},
-			})
-		}
-	}()
+		})
+		go func() {
+			last := time.Now()
+			if err := h.Source.Start(srcCtx, func(au []byte) {
+				now := time.Now()
+				d := now.Sub(last)
+				last = now
+				if d < time.Millisecond || d > time.Second {
+					d = 33 * time.Millisecond
+				}
+				_ = sampleTrack.WriteSample(media.Sample{Data: au, Duration: d})
+			}); err != nil {
+				h.logf("rd: screen source stopped: %v", err)
+			}
+		}()
+	} else {
+		go func() {
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			seq := uint16(0)
+			for range t.C {
+				if sess.closed.Load() {
+					return
+				}
+				seq++
+				_ = rtpTrack.WriteRTP(&rtp.Packet{
+					Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(time.Now().Unix())},
+					Payload: []byte{0x00, 0x00, 0x00, 0x01, 0x67},
+				})
+			}
+		}()
+	}
 	if h.OnSession != nil {
 		h.OnSession(msg.SessionID, sess)
 	}

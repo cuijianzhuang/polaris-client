@@ -8,11 +8,11 @@
 // trusts. ICE is restricted to host candidates on tunnel
 // addresses (no STUN/TURN, per design).
 //
-// Capture/encode and input injection are platform seams: this
-// build ships the transport, the input/clipboard data channel
-// protocol and a placeholder video source; the DXGI + hardware
-// encoder source and the OS input injector land with real-device
-// work (they cannot be exercised headless).
+// Capture/encode and input injection hang off two seams: a
+// VideoSource (ffmpeg desktop capture with hardware H.264 when
+// available, placeholder otherwise) and an Injector (SendInput
+// on Windows, logging stub elsewhere). Neither can be exercised
+// headless; both are verified on real devices.
 package rd
 
 import (
@@ -133,9 +133,8 @@ type InputEvent struct {
 	DisplayID string `json:"displayId,omitempty"`
 }
 
-// Injector applies input events on the host. The default
-// implementation only logs: OS-level injection (SendInput and
-// friends) is platform work that ships with the capture seam.
+// Injector applies input events on the host. NewInjector
+// picks the platform implementation; LogInjector only logs.
 type Injector interface {
 	Apply(ev InputEvent)
 }
