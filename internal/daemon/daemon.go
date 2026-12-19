@@ -100,6 +100,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.State.SubURL != "" || d.State.Registered() {
 		go d.runProxy(ctx)
 		go d.watchUpdates(ctx)
+		go d.watchUpdateRequests(ctx)
 		go d.syncMe(ctx)
 		go d.syncDNS(ctx)
 		go d.runOVPN(ctx)

@@ -88,9 +88,14 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   第二承载（仅服务端中继，设备互访需入站开启客户端互访）；入站若开
   了密码+TOTP，验证码 30 秒一变、无人值守请用纯证书 profile。
 
-- **自动更新（消费端）**：`polaris-client update` 按面板更新 feed
-  （`GET /wg-client/client-update`，需面板开启客户端分发）检查新版：
-  按本机平台选资产、从面板下载、按 SHA-256 与大小双重校验后替换
+- **自动更新（消费端）**：更新源为面板分发 feed
+  （`GET /wg-client/client-update`，需面板开启客户端分发），面板
+  无信息时自动回退到公开 GitHub Release（资产经 sha256sums.txt
+  校验）。桌面应用设置页可「检查更新 / 立即更新」：应用把请求
+  写入状态目录，后台服务下载校验后替换后台本体与应用本体
+  （macOS 换 .app 包并自动重开应用、重启后台服务；Windows 由
+  辅助脚本重启服务，新应用下次打开生效）。CLI `polaris-client update`
+  按本机平台选资产、下载后按 SHA-256 与大小双重校验再替换
   本体（旧版留 `<exe>.old`，`update --rollback` 可回滚；`--check`
   只报告）。daemon 每 6 小时查一次 feed、有新版时在日志里提示一次
   （不自动安装）。面板返回 204（分发关/未同步）时视为无信息、不是错误。

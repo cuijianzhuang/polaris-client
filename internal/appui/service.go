@@ -457,23 +457,51 @@ func (s *Service) RDEnd(id string) {
 // CheckUpdate asks the panel's client-update feed for a newer
 // release of the client binaries (same feed the daemon watches).
 func (s *Service) CheckUpdate() (string, error) {
-	cli, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	cli, _ := s.client()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	feed, err := cli.ClientUpdate(ctx)
+	feed, err := selfupdate.ResolveFeed(ctx, cli)
 	if err != nil {
 		return "", err
 	}
 	if feed == nil || feed.Version == "" {
-		// 204 from the panel: distribution is off or was never
-		// synced. Saying "up to date" here would be a lie.
-		return "面板未开启客户端分发，检查不了更新（管理端：设置 → 客户端分发，开启并同步一次）", nil
+		return "检查不了更新（更新源暂无信息）", nil
 	}
 	if selfupdate.Available(s.Version, feed) != nil {
-		return "有新版本 " + feed.Version + "（用安装包或面板分发更新）", nil
+		return "有新版本 " + feed.Version + " — 到设置页点「立即更新」即可在应用内升级", nil
 	}
 	return "已是最新版本", nil
+}
+
+// UpdateInfo reports structured update availability for the
+// settings page (current version, latest version, if any).
+func (s *Service) UpdateInfo() map[string]any {
+	out := map[string]any{"current": s.Version, "latest": "", "available": false}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cli, _ := s.client()
+	feed, err := selfupdate.ResolveFeed(ctx, cli)
+	if err != nil || feed == nil || feed.Version == "" {
+		return out
+	}
+	out["latest"] = feed.Version
+	out["available"] = selfupdate.Available(s.Version, feed) != nil
+	return out
+}
+
+// RequestUpdate drops an update request for the daemon, which
+// performs the privileged install and reports via UpdateStatus.
+func (s *Service) RequestUpdate() error {
+	exe, _ := os.Executable()
+	_ = store.WriteUpdateStatus(s.Dir, store.UpdateStatus{State: "requested", At: time.Now().Unix()})
+	return store.WriteUpdateRequest(s.Dir, store.UpdateRequest{AppPath: exe, At: time.Now().Unix()})
+}
+
+// UpdateStatus reads the daemon's update progress report.
+func (s *Service) UpdateStatus() map[string]any {
+	st, ok := store.ReadUpdateStatus(s.Dir)
+	if !ok {
+		return map[string]any{"state": "idle"}
+	}
+	return map[string]any{"state": st.State, "version": st.Version, "detail": st.Detail}
 }

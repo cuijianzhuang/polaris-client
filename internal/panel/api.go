@@ -245,6 +245,10 @@ type UpdateFeed struct {
 	Version    string        `json:"version"`
 	ReleasedAt string        `json:"releasedAt"`
 	Assets     []UpdateAsset `json:"assets"`
+	// AppAssets carries the GUI app packages when the feed
+	// source knows them (GitHub fallback). The panel feed only
+	// carries daemon assets; this field is never serialized.
+	AppAssets []UpdateAsset `json:"-"`
 }
 
 // ClientUpdate fetches the update feed. A nil feed (and nil

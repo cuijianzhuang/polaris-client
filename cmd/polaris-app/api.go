@@ -181,6 +181,12 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, nil
 	case "CheckUpdate":
 		return svc.CheckUpdate()
+	case "UpdateInfo":
+		return svc.UpdateInfo(), nil
+	case "RequestUpdate":
+		return nil, svc.RequestUpdate()
+	case "UpdateStatus":
+		return svc.UpdateStatus(), nil
 	case "Settings":
 		return svc.Settings(), nil
 	case "SaveSettings":
