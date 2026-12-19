@@ -464,6 +464,28 @@ $("swUpd").onclick = async () => { settings.autoCheckUpdate = !settings.autoChec
 document.querySelectorAll("#segClose button").forEach((b) => b.onclick = async () => { settings.closeToTray = b.dataset.m === "tray"; await saveSettings(); paintSettings(); });
 document.querySelectorAll("#segTheme button").forEach((b) => b.onclick = async () => { settings.theme = b.dataset.m; await saveSettings(); paintSettings(); });
 $("btnCheckUpd").onclick = () => $("umUpdate").onclick();
+let updTimer = null;
+async function paintUpdateInfo() {
+  if (!A) return;
+  const info = await call("UpdateInfo");
+  if (!info) return;
+  $("updLatest").textContent = info.available ? ("有新版本 " + info.latest) : (info.latest ? "已是最新（" + info.latest + "）" : "—");
+  $("btnDoUpdate").style.display = info.available ? "" : "none";
+}
+$("btnDoUpdate").onclick = async () => {
+  await call("RequestUpdate");
+  $("btnDoUpdate").style.display = "none";
+  $("updProg").textContent = "已提交更新请求，等待后台处理…";
+  clearInterval(updTimer);
+  updTimer = setInterval(async () => {
+    const st = await call("UpdateStatus");
+    if (!st) return;
+    const txt = { requested: "已提交更新请求…", downloading: "正在下载更新…", installing: "正在安装…" }[st.state];
+    if (txt) { $("updProg").textContent = txt; return; }
+    if (st.state === "done") { $("updProg").textContent = st.detail ? (st.detail + "（" + (st.version || "") + "）") : "更新完成"; clearInterval(updTimer); paintUpdateInfo(); return; }
+    if (st.state === "failed") { $("updProg").textContent = "更新失败：" + (st.detail || "未知错误"); clearInterval(updTimer); paintUpdateInfo(); return; }
+  }, 2000);
+};
 
 /* boot */
 (async () => {
@@ -472,6 +494,7 @@ $("btnCheckUpd").onclick = () => $("umUpdate").onclick();
   $("inName").value = "home-pc";
   const ver = A ? await call("Version") : "v0.1.4";
   $("setVer").textContent = ver; $("umVer").textContent = ver;
+  paintUpdateInfo();
   const dir = A ? await call("DataDir") : "~/Library/Application Support/PolarisClient";
   $("setDir").textContent = dir;
   await loadSettings();

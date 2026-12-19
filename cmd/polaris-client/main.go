@@ -615,7 +615,7 @@ func cmdUpdate(args []string) error {
 	client := panel.New(store.EffectivePanelURL(st), st.DeviceToken)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	feed, err := client.ClientUpdate(ctx)
+	feed, err := selfupdate.ResolveFeed(ctx, client)
 	if err != nil {
 		return err
 	}

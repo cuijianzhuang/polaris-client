@@ -74,45 +74,65 @@ func Available(current string, feed *panel.UpdateFeed) *panel.UpdateAsset {
 	return PickAsset(feed, runtime.GOOS, runtime.GOARCH)
 }
 
-// Apply downloads the asset, verifies it, and swaps the binary
-// at targetPath. The previous binary is kept as targetPath+".old".
-func Apply(ctx context.Context, asset *panel.UpdateAsset, targetPath string) error {
+// fetchVerified downloads the asset and checks size + SHA-256.
+func fetchVerified(ctx context.Context, asset *panel.UpdateAsset) ([]byte, error) {
 	if asset == nil || asset.URL == "" || asset.SHA256 == "" {
-		return fmt.Errorf("incomplete update asset")
+		return nil, fmt.Errorf("incomplete update asset")
 	}
 	hc := &http.Client{Timeout: 10 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("download update: %w", err)
+		return nil, fmt.Errorf("download update: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("download update: %s", resp.Status)
+		return nil, fmt.Errorf("download update: %s", resp.Status)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if asset.Size > 0 && int64(len(raw)) != asset.Size {
-		return fmt.Errorf("update size mismatch: got %d, want %d", len(raw), asset.Size)
+		return nil, fmt.Errorf("update size mismatch: got %d, want %d", len(raw), asset.Size)
 	}
 	sum := sha256.Sum256(raw)
 	if !strings.EqualFold(hex.EncodeToString(sum[:]), asset.SHA256) {
-		return fmt.Errorf("update sha256 mismatch; refusing to install")
+		return nil, fmt.Errorf("update sha256 mismatch; refusing to install")
 	}
+	return raw, nil
+}
+
+// Apply downloads the daemon asset, verifies it, and swaps the
+// binary at targetPath. The previous binary is kept as
+// targetPath+".old".
+func Apply(ctx context.Context, asset *panel.UpdateAsset, targetPath string) error {
+	binName := "polaris-client"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	return ApplyBinary(ctx, asset, targetPath, binName)
+}
+
+// ApplyBinary is Apply for an arbitrary binary name inside the
+// archive (used for the GUI app on Windows/Linux).
+func ApplyBinary(ctx context.Context, asset *panel.UpdateAsset, targetPath, binName string) error {
+	raw, err := fetchVerified(ctx, asset)
+	if err != nil {
+		return err
+	}
+	return installBinary(raw, asset, targetPath, binName)
+}
+
+func installBinary(raw []byte, asset *panel.UpdateAsset, targetPath, binName string) error {
 	stage, err := os.MkdirTemp(filepath.Dir(targetPath), ".polaris-update-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	binName := "polaris-client"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
-	}
 	var newBin string
 	var extras []string // sibling files (e.g. wintun.dll) staged too
 	if strings.HasSuffix(asset.URL, ".zip") {
