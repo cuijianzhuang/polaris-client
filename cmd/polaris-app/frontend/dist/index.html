@@ -123,7 +123,7 @@
           <div><small>设备名称</small><div class="selfname" id="selfName">—</div></div>
           <div><small>设备 ID</small><div class="selfcode"><span id="selfCode">—</span><button class="btn small" id="btnCopySelf">复制</button></div></div>
         </div>
-        <div class="kv"><span class="k">会话权限<small>关掉后对方只能看画面；会话中改也生效（约 15 秒）</small></span><span class="v" style="display:flex;gap:14px;align-items:center"><label style="display:flex;gap:6px;align-items:center">键鼠<span class="sw" id="swPermInput"></span></label><label style="display:flex;gap:6px;align-items:center">剪贴板<span class="sw" id="swPermClip"></span></label></span></div>
+        <div class="kv"><span class="k">会话权限<small>关掉后对方只能看画面；会话中改也生效（约 15 秒）</small></span><span class="v" style="display:flex;gap:14px;align-items:center"><label style="display:flex;gap:6px;align-items:center">键鼠<span class="sw" id="swPermInput"></span></label><label style="display:flex;gap:6px;align-items:center">剪贴板<span class="sw" id="swPermClip"></span></label><label style="display:flex;gap:6px;align-items:center">文件<span class="sw" id="swPermFile"></span></label></span></div>
         <div class="kv"><span class="k">同意方式<small>对方发起连接时如何确认</small></span><span class="v"><span class="seg" id="consentSeg"><button data-m="confirm">每次确认</button><button data-m="password">无人值守密码</button><button data-m="tempcode">临时验证码</button></span></span></div>
         <div id="rdCredRow"></div>
         <div class="kv"><span class="k">状态</span><span class="v" id="rdStat">—</span></div>
@@ -131,6 +131,10 @@
         <div class="kv" id="rdPermRow" style="display:none"><span class="k">系统权限<small id="rdPermHint"></small></span><span class="v" style="display:flex;gap:8px">
           <button class="btn small" id="btnPermScreen">屏幕录制设置</button>
           <button class="btn small" id="btnPermAccess">辅助功能设置</button></span></div>
+      </div>
+      <div class="card" id="recvCard" style="display:none">
+        <div class="kv"><span class="k">收到的文件<small>远控会话中对方发来的文件，存于状态目录 downloads/</small></span></span></div>
+        <div id="recvList"></div>
       </div>
       <div class="gap"></div>
       <div class="card conncard">
@@ -219,6 +223,7 @@
     <span class="tb" id="tbClip">发送剪贴板</span>
     <span class="tb" id="tbKey">发送组合键</span>
     <span class="tb" id="tbMouse">发送鼠标</span>
+    <span class="tb" id="tbFile">发送文件</span><span class="tb" id="fileProg" style="display:none"></span>
     <span class="tb" style="display:flex;gap:6px;align-items:center">画质
       <span class="seg" id="qualitySeg"><button data-q="auto" class="on">自动</button><button data-q="smooth">流畅</button><button data-q="balanced">均衡</button><button data-q="clear">清晰</button></span>
     </span>

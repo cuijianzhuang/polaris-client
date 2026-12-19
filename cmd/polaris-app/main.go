@@ -44,6 +44,12 @@ func main() {
 
 	var app *application.App
 	api := &apiServer{svc: svc, next: application.AssetFileServerFS(assets)}
+	api.pickFile = func() (string, error) {
+		if app == nil {
+			return "", fmt.Errorf("app not ready")
+		}
+		return app.Dialog.OpenFile().SetTitle("发送文件到对方设备").PromptForSingleSelection()
+	}
 	api.openURL = func(url string) {
 		if app != nil {
 			_ = app.Browser.OpenURL(url)

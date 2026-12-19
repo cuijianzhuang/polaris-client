@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -20,6 +21,9 @@ type apiServer struct {
 	svc     *appui.Service
 	next    http.Handler
 	openURL func(string)
+	// pickFile opens the native file dialog (set by main once
+	// the wails app exists); "" means the user cancelled.
+	pickFile func() (string, error)
 }
 
 type callRequest struct {
@@ -172,7 +176,21 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 	case "SetRDPermissions":
 		in, _ := arg[bool](args, 0)
 		cb, _ := arg[bool](args, 1)
-		return nil, svc.SetRDPermissions(in, cb)
+		fl, _ := arg[bool](args, 2)
+		return nil, svc.SetRDPermissions(in, cb, fl)
+	case "RDFilePickSend":
+		if s.pickFile == nil {
+			return nil, fmt.Errorf("文件选择器不可用")
+		}
+		path, err := s.pickFile()
+		if err != nil || path == "" {
+			return map[string]any{"cancelled": true}, err
+		}
+		return map[string]any{"path": path}, svc.RDFileSend(path)
+	case "RDFileStatus":
+		return svc.RDFileStatus(), nil
+	case "RDReceivedFiles":
+		return svc.RDReceivedFiles(), nil
 	case "SetRDConfig":
 		a, _ := arg[bool](args, 0)
 		m, _ := arg[string](args, 1)

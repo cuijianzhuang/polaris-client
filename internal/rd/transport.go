@@ -31,11 +31,14 @@ type handshakeMsg struct {
 
 // Session is one live WebRTC connection (either role).
 type Session struct {
-	PC      *webrtc.PeerConnection
-	Input   *webrtc.DataChannel
-	Packets atomic.Int64
-	OnInput func(ev InputEvent)
-	closed  atomic.Bool
+	PC       *webrtc.PeerConnection
+	Input    *webrtc.DataChannel
+	FileDC   *webrtc.DataChannel
+	fileMu   sync.Mutex
+	fileSend *fileSendState
+	Packets  atomic.Int64
+	OnInput  func(ev InputEvent)
+	closed   atomic.Bool
 
 	mu         sync.Mutex
 	hostError  string // last StatusEvent error from the host (controller side)
@@ -209,6 +212,10 @@ func DialSessionWithTrack(ctx context.Context, hostAddr, sessionID, ourDeviceID,
 		return nil, err
 	}
 	sess.Input = dc
+	if fdc, err := pc.CreateDataChannel("file", nil); err == nil {
+		sess.FileDC = fdc
+		sess.wireFileSender()
+	}
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var st StatusEvent
 		if json.Unmarshal(msg.Data, &st) == nil && st.Type == "status" {
@@ -305,9 +312,13 @@ type HostServer struct {
 	TunnelIPs []string
 	// Permissions, when set, gates input/clipboard per event
 	// (read live so toggling mid-session takes effect).
-	Permissions func() (input, clipboard bool)
-	Logf        func(format string, args ...any)
-	OnSession   func(sessionID string, sess *Session)
+	Permissions func() (input, clipboard, file bool)
+	// FileDir receives transferred files (state dir downloads/).
+	FileDir string
+	// OnFileReceived fires after a complete file lands.
+	OnFileReceived func(path string, size int64)
+	Logf           func(format string, args ...any)
+	OnSession      func(sessionID string, sess *Session)
 }
 
 // Serve accepts handshakes until ctx ends.
@@ -375,7 +386,7 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		if h.Permissions != nil {
-			input, clipboard := h.Permissions()
+			input, clipboard, _ := h.Permissions()
 			blocked := (ev.Type == "clipboard" && !clipboard) ||
 				((ev.Type == "mouse" || ev.Type == "key") && !input)
 			if blocked {
@@ -393,9 +404,13 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		}
 	}
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		if dc.Label() == "input" {
+		switch dc.Label() {
+		case "input":
 			sess.Input = dc
 			sess.wireDataChannel(dc)
+		case "file":
+			sess.FileDC = dc
+			h.wireFileReceiver(dc)
 		}
 	})
 	// Video: a real capture source when the host has one

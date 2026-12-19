@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -154,6 +155,68 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 // RDSessionStats feeds the session status bar: media-path RTT
 // (ms, -1 unknown) and inbound bitrate (kbps) derived from
 // successive byte counts. Soft-zero when no viewer is live.
+// RDFileSend starts sending a local file to the host of the
+// live viewer session; progress is polled via RDFileStatus.
+func (s *Service) RDFileSend(path string) error {
+	s.mu.Lock()
+	v := s.viewer
+	s.mu.Unlock()
+	if v == nil || v.sess == nil {
+		return fmt.Errorf("没有进行中的远控会话")
+	}
+	s.fileMu.Lock()
+	if s.fileState.state == "sending" {
+		s.fileMu.Unlock()
+		return fmt.Errorf("已有文件正在发送")
+	}
+	s.fileState = fileTransferState{state: "sending", name: filepath.Base(path)}
+	s.fileMu.Unlock()
+	go func() {
+		err := v.sess.SendFile(context.Background(), path, func(sent, total int64) {
+			s.fileMu.Lock()
+			s.fileState.sent, s.fileState.total = sent, total
+			s.fileMu.Unlock()
+		})
+		s.fileMu.Lock()
+		if err != nil {
+			s.fileState.state = "failed"
+			s.fileState.err = err.Error()
+		} else {
+			s.fileState.state = "done"
+			s.fileState.sent = s.fileState.total
+		}
+		s.fileMu.Unlock()
+	}()
+	return nil
+}
+
+type fileTransferState struct {
+	state string // sending|done|failed
+	name  string
+	sent  int64
+	total int64
+	err   string
+}
+
+func (s *Service) RDFileStatus() map[string]any {
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	return map[string]any{
+		"state": s.fileState.state, "name": s.fileState.name,
+		"sent": s.fileState.sent, "total": s.fileState.total,
+		"error": s.fileState.err,
+	}
+}
+
+// RDReceivedFiles lists files received while being controlled.
+func (s *Service) RDReceivedFiles() []store.ReceivedFile {
+	list := store.ReadReceivedFiles(s.Dir)
+	if list == nil {
+		return []store.ReceivedFile{}
+	}
+	return list
+}
+
 func (s *Service) RDSessionStats() map[string]any {
 	s.mu.Lock()
 	v := s.viewer
