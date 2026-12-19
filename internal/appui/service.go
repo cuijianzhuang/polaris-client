@@ -90,6 +90,17 @@ func (s *Service) PanelURL() string {
 	return store.ResolvePanelURL("", st.PanelURL, s.DefaultPanelURL)
 }
 
+// PortalURL is the user-center address for opening in a browser:
+// the panel origin's root is not a page (on the subscription host
+// it 404s), the portal lives at /u.
+func (s *Service) PortalURL() string {
+	u := strings.TrimRight(s.PanelURL(), "/")
+	if u == "" || strings.HasSuffix(u, "/u") {
+		return u
+	}
+	return u + "/u"
+}
+
 func (s *Service) SavePanelURL(v string) error {
 	v = strings.TrimSpace(v)
 	if v == "" {

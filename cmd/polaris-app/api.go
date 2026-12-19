@@ -191,7 +191,7 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, err
 	case "OpenPanel":
 		if s.openURL != nil {
-			if u := svc.PanelURL(); strings.TrimSpace(u) != "" {
+			if u := svc.PortalURL(); strings.TrimSpace(u) != "" {
 				s.openURL(u)
 			}
 		}
