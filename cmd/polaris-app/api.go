@@ -80,6 +80,11 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 			err = svc.SetProxyMode(v)
 		}
 		return nil, err
+	case "MeshNodes":
+		return svc.MeshNodes(), nil
+	case "SelectOVPNNode":
+		id, _ := arg[string](args, 0)
+		return nil, svc.SelectOVPNNode(id)
 	case "SetPreferredInbound":
 		v, err := arg[string](args, 0)
 		if err == nil {

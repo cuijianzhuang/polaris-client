@@ -285,6 +285,43 @@ func (c *Client) ClientUpdate(ctx context.Context) (*UpdateFeed, error) {
 }
 
 // Inbounds lists the mesh inbounds this device may join.
+// OVPNInbound is one entitled OpenVPN mesh node.
+type OVPNInbound struct {
+	InboundID    string `json:"inboundId"`
+	Tag          string `json:"tag"`
+	NodeName     string `json:"nodeName"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Transport    string `json:"transport"`
+	Certpass     bool   `json:"certpass"`
+	TOTPRequired bool   `json:"totpRequired"`
+	HasCert      bool   `json:"hasCert"`
+}
+
+func (c *Client) OVPNInbounds(ctx context.Context) ([]OVPNInbound, error) {
+	var out struct {
+		Inbounds []OVPNInbound `json:"inbounds"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/wg-client/ovpn-inbounds", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Inbounds, nil
+}
+
+// OVPNProfile fetches the assembled .ovpn for one entitled
+// inbound (certificate auto-issued panel-side on first use).
+func (c *Client) OVPNProfile(ctx context.Context, inboundID string) (profile, tag string, err error) {
+	var out struct {
+		Profile string `json:"profile"`
+		Tag     string `json:"tag"`
+	}
+	body := map[string]string{"inboundId": inboundID}
+	if err := c.do(ctx, http.MethodPost, "/wg-client/ovpn-profile", body, &out); err != nil {
+		return "", "", err
+	}
+	return out.Profile, out.Tag, nil
+}
+
 func (c *Client) Inbounds(ctx context.Context) (*InboundsResponse, error) {
 	var out InboundsResponse
 	if err := c.do(ctx, http.MethodGet, "/wg-client/inbounds", nil, &out); err != nil {
