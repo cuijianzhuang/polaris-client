@@ -98,6 +98,25 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		n, _ := arg[string](args, 1)
 		go svc.EnrollBrowser(p, n)
 		return nil, nil
+	case "EnrollDirectPassword":
+		p, _ := arg[string](args, 0)
+		n, _ := arg[string](args, 1)
+		u, _ := arg[string](args, 2)
+		pw, _ := arg[string](args, 3)
+		go svc.EnrollDirectPassword(p, n, u, pw)
+		return nil, nil
+	case "EnrollDirectEmailSend":
+		p, _ := arg[string](args, 0)
+		e, _ := arg[string](args, 1)
+		go svc.EnrollDirectEmailSend(p, e)
+		return nil, nil
+	case "EnrollDirectEmailLogin":
+		p, _ := arg[string](args, 0)
+		n, _ := arg[string](args, 1)
+		e, _ := arg[string](args, 2)
+		c, _ := arg[string](args, 3)
+		go svc.EnrollDirectEmailLogin(p, n, e, c)
+		return nil, nil
 	case "EnrollCode":
 		p, _ := arg[string](args, 0)
 		n, _ := arg[string](args, 1)

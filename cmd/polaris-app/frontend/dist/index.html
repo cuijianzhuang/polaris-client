@@ -109,7 +109,19 @@
         <p>设备密钥只保存在本机</p>
         <div class="field"><label>面板地址</label><input id="inPanel" type="text"></div>
         <div class="field"><label>设备名</label><input id="inName" type="text"></div>
-        <button class="btn primary" id="btnLogin">在浏览器中登录并授权</button>
+        <div class="seg" id="segLoginMethod" style="margin:14px 0 4px"><button data-m="email" class="on">邮箱验证码</button><button data-m="password">账号密码</button></div>
+        <div id="paneEmail">
+          <div class="field"><label>邮箱</label><input id="inEmail" type="email" placeholder="账号绑定的邮箱"></div>
+          <button class="btn" id="btnMailSend">发送验证码</button>
+          <div class="field" style="margin-top:12px"><label>验证码</label><input id="inMailCode" type="text" inputmode="numeric" placeholder="6 位验证码"></div>
+          <button class="btn primary" id="btnMailLogin">验证并登录</button>
+        </div>
+        <div id="panePassword" style="display:none">
+          <div class="field"><label>用户名</label><input id="inUser" type="text"></div>
+          <div class="field"><label>密码</label><input id="inPass" type="password"></div>
+          <button class="btn primary" id="btnPwLogin">登录</button>
+        </div>
+        <button class="btn" id="btnLogin" style="margin-top:16px">在浏览器中登录并授权（GitHub / passkey）</button>
         <div class="field" style="margin-top:16px"><label>登记码（无浏览器环境时用）</label><input id="inCode" type="text" placeholder="面板 /wireguard 页生成"></div>
         <button class="btn" id="btnCode">用登记码登记</button>
         <div class="status-line" id="enrollStat"></div>

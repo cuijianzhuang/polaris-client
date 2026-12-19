@@ -243,6 +243,41 @@ $("btnLogin").onclick = async () => {
   await call("EnrollBrowser", p, n);
   $("enrollStat").textContent = "已打开浏览器，等待授权…";
 };
+document.querySelectorAll("#segLoginMethod button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("#segLoginMethod button").forEach((x) => x.classList.toggle("on", x === b));
+    $("paneEmail").style.display = b.dataset.m === "email" ? "" : "none";
+    $("panePassword").style.display = b.dataset.m === "password" ? "" : "none";
+  };
+});
+function loginBase() {
+  const p = $("inPanel").value.trim(), n = $("inName").value.trim();
+  if (!p || !n) { toast("先填面板地址和设备名"); return null; }
+  return { p, n };
+}
+$("btnPwLogin").onclick = async () => {
+  const b = loginBase(); if (!b) return;
+  const u = $("inUser").value.trim(), pw = $("inPass").value;
+  if (!u || !pw) { toast("用户名和密码都要填"); return; }
+  await call("SavePanelURL", b.p);
+  await call("EnrollDirectPassword", b.p, b.n, u, pw);
+  $("enrollStat").textContent = "登录中…";
+};
+$("btnMailSend").onclick = async () => {
+  const b = loginBase(); if (!b) return;
+  const e = $("inEmail").value.trim();
+  if (!e) { toast("先填邮箱"); return; }
+  await call("SavePanelURL", b.p);
+  await call("EnrollDirectEmailSend", b.p, e);
+  $("enrollStat").textContent = "发送验证码中…";
+};
+$("btnMailLogin").onclick = async () => {
+  const b = loginBase(); if (!b) return;
+  const e = $("inEmail").value.trim(), c = $("inMailCode").value.trim();
+  if (!e || !c) { toast("邮箱和验证码都要填"); return; }
+  await call("EnrollDirectEmailLogin", b.p, b.n, e, c);
+  $("enrollStat").textContent = "登录中…";
+};
 $("btnCode").onclick = async () => {
   const p = $("inPanel").value.trim(), n = $("inName").value.trim(), c = $("inCode").value.trim();
   if (!p || !n || !c) { toast("面板地址、设备名、登记码都要填"); return; }

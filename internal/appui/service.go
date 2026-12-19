@@ -32,6 +32,10 @@ type Service struct {
 	mu       sync.Mutex
 	enroll   string // last enrollment status line
 	sessions map[string]string
+	// portal is the in-flight in-app sign-in (e-mail code step 1
+	// keeps its cookie jar for step 2); portalKey is panelURL+email.
+	portal    *login.Portal
+	portalKey string
 }
 
 func NewService(dir, version string) *Service {
@@ -191,6 +195,96 @@ func (s *Service) EnrollBrowser(panelURL, name string) {
 		s.setEnroll("登录失败：" + err.Error())
 		return
 	}
+	s.setEnroll("登录成功")
+}
+
+// directExchange finishes an in-app sign-in: the portal session
+// approves this device and the returned code is exchanged for a
+// device token, exactly like the browser flow's second half.
+func (s *Service) directExchange(ctx context.Context, portal *login.Portal, panelURL, name string) error {
+	kp, err := identity.GenerateKeyPair()
+	var psk, fp string
+	if err == nil {
+		psk, err = identity.GeneratePSK()
+	}
+	if err == nil {
+		fp, err = identity.Fingerprint(kp.PublicKey)
+	}
+	var code string
+	if err == nil {
+		code, err = portal.AuthorizeConfirm(ctx, name, runtime.GOOS, kp.PublicKey)
+	}
+	if err != nil {
+		return err
+	}
+	resp, err := panel.New(panelURL, "").AuthExchange(ctx, panel.RegisterRequest{
+		Code: code, PublicKey: kp.PublicKey, PresharedKey: psk, DeviceName: name, Platform: runtime.GOOS,
+	})
+	if err != nil {
+		return err
+	}
+	return s.saveEnroll(panelURL, resp, kp, psk, name, fp)
+}
+
+// EnrollDirectPassword signs in with the user-center account
+// password, in-app (no browser round trip).
+func (s *Service) EnrollDirectPassword(panelURL, name, username, password string) {
+	s.setEnroll("登录中…")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	portal := login.NewPortal(panelURL)
+	err := portal.PasswordLogin(ctx, username, password)
+	if err == nil {
+		err = s.directExchange(ctx, portal, panelURL, name)
+	}
+	if err != nil {
+		s.setEnroll("登录失败：" + err.Error())
+		return
+	}
+	s.setEnroll("登录成功")
+}
+
+// EnrollDirectEmailSend is step 1 of the in-app e-mail sign-in: it
+// asks the panel to mail a code and keeps the portal (cookie jar)
+// for step 2.
+func (s *Service) EnrollDirectEmailSend(panelURL, email string) {
+	s.setEnroll("发送验证码中…")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	portal := login.NewPortal(panelURL)
+	if err := portal.EmailCode(ctx, email); err != nil {
+		s.setEnroll("发送失败：" + err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.portal, s.portalKey = portal, panelURL+"\n"+email
+	s.mu.Unlock()
+	s.setEnroll("验证码已发送，请输入邮箱收到的 6 位验证码")
+}
+
+// EnrollDirectEmailLogin is step 2: verify the code in the same
+// portal session, then approve + exchange.
+func (s *Service) EnrollDirectEmailLogin(panelURL, name, email, code string) {
+	s.setEnroll("登录中…")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	portal := s.portal
+	if portal == nil || s.portalKey != panelURL+"\n"+email {
+		portal = login.NewPortal(panelURL)
+	}
+	s.mu.Unlock()
+	err := portal.EmailVerify(ctx, email, code)
+	if err == nil {
+		err = s.directExchange(ctx, portal, panelURL, name)
+	}
+	if err != nil {
+		s.setEnroll("登录失败：" + err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.portal, s.portalKey = nil, ""
+	s.mu.Unlock()
 	s.setEnroll("登录成功")
 }
 
