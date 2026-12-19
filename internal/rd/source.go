@@ -74,7 +74,11 @@ func validTier(tier string) bool {
 // Screen Recording grant, without which ffmpeg fails loudly).
 func NewScreenSource(dir string, logf func(format string, args ...any)) VideoSource {
 	switch runtime.GOOS {
-	case "windows", "linux", "darwin":
+	case "windows":
+		// Native DXGI capture first, ffmpeg gdigrab fallback
+		// inside the same session (docs/native-capture.md).
+		return &NativeSource{Dir: dir, Logf: logf}
+	case "linux", "darwin":
 		return &FFmpegSource{Dir: dir, Logf: logf}
 	}
 	if logf != nil {
