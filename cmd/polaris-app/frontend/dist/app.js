@@ -372,6 +372,14 @@ function startSession(id, did, name) {
     if (viewerOpen && A) {
       const stt = await call("RDSessionStats");
       const el = $("sessStats");
+      // Freeze recovery: connected but zero inbound bitrate for
+      // a while -> ask the host for a fresh keyframe (encoder
+      // restart), at most once per 10 s.
+      if (stt && stt.kbps === 0 && viewerAliveAt && Date.now() - sessOpenedAt > 10000
+          && Date.now() - (window.__kfAt || 0) > 10000) {
+        window.__kfAt = Date.now();
+        viewerPost({rdinput: {type: "keyframe"}});
+      }
       if (stt && (stt.rttMs >= 0 || stt.kbps > 0)) {
         el.style.display = "";
         el.textContent = (stt.rttMs >= 0 ? stt.rttMs + " ms" : "— ms") + " · " +
@@ -438,6 +446,11 @@ $("tbKey").onclick = async () => {
   const k = await appPrompt("发送按键或组合键（如 enter、ctrl+c、ctrl+shift+esc、alt+f4）");
   if (k) { viewerPost({rdinput: {type: "key", key: k, down: true}}); }
 };
+document.querySelectorAll("#qualitySeg button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("#qualitySeg button").forEach((x) => x.classList.toggle("on", x === b));
+  viewerPost({rdinput: {type: "quality", tier: b.dataset.q}});
+  toast("画质：" + b.textContent + (b.dataset.q === "auto" ? "（按延迟自动调整）" : ""));
+});
 $("tbMouse").onclick = () => {
   mouseOn = !mouseOn;
   $("tbMouse").classList.toggle("off", !mouseOn);

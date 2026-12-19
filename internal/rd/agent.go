@@ -216,19 +216,28 @@ func serveAgentConn(ctx context.Context, conn net.Conn, token string, opts Agent
 	sessCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	injector := opts.NewInjector()
-	go func() { // input events daemon -> agent
+	src := opts.NewSource()
+	go func() { // input + quality events daemon -> agent
 		for {
 			typ, payload, err := readAgentFrame(br)
 			if err != nil {
 				cancel()
 				return
 			}
-			if typ != 'I' {
-				continue
-			}
-			var ev InputEvent
-			if json.Unmarshal(payload, &ev) == nil && injector != nil {
-				injector.Apply(ev)
+			switch typ {
+			case 'I':
+				var ev InputEvent
+				if json.Unmarshal(payload, &ev) == nil && injector != nil {
+					injector.Apply(ev)
+				}
+			case 'Q': // quality tier name, or "keyframe"
+				if qc, ok := src.(QualityController); ok {
+					if string(payload) == "keyframe" {
+						qc.RequestKeyframe()
+					} else {
+						qc.SetQuality(string(payload))
+					}
+				}
 			}
 		}
 	}()
@@ -239,7 +248,6 @@ func serveAgentConn(ctx context.Context, conn net.Conn, token string, opts Agent
 		_ = writeAgentFrame(conn, 'V', au)
 		wmu.Unlock()
 	}
-	src := opts.NewSource()
 	if src == nil {
 		wmu.Lock()
 		_ = writeAgentFrame(conn, 'E', []byte("本机没有可用的抓屏源"))
@@ -283,9 +291,10 @@ type agentHost struct {
 	dir  string
 	logf func(format string, args ...any)
 
-	mu   sync.Mutex
-	conn net.Conn
-	wmu  sync.Mutex
+	mu          sync.Mutex
+	conn        net.Conn
+	pendingTier string
+	wmu         sync.Mutex
 }
 
 // NewAgentHost builds the paired source/injector for one hosted
@@ -295,6 +304,34 @@ type agentHost struct {
 func NewAgentHost(dir string, logf func(format string, args ...any)) (VideoSource, Injector) {
 	h := &agentHost{dir: dir, logf: logf}
 	return h, h
+}
+
+// SetQuality forwards the tier to the agent ('Q' frame); before
+// the session connection exists it is remembered and sent on
+// connect, so an early auto-adapt step is not lost.
+func (h *agentHost) SetQuality(tier string) {
+	h.mu.Lock()
+	h.pendingTier = tier
+	conn := h.conn
+	h.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	h.wmu.Lock()
+	_ = writeAgentFrame(conn, 'Q', []byte(tier))
+	h.wmu.Unlock()
+}
+
+func (h *agentHost) RequestKeyframe() {
+	h.mu.Lock()
+	conn := h.conn
+	h.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	h.wmu.Lock()
+	_ = writeAgentFrame(conn, 'Q', []byte("keyframe"))
+	h.wmu.Unlock()
 }
 
 func (h *agentHost) Apply(ev InputEvent) {
@@ -326,6 +363,7 @@ func (h *agentHost) Start(ctx context.Context, emit func(au []byte)) error {
 	defer conn.Close()
 	h.mu.Lock()
 	h.conn = conn
+	pending := h.pendingTier
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -335,6 +373,11 @@ func (h *agentHost) Start(ctx context.Context, emit func(au []byte)) error {
 	raw, _ := json.Marshal(map[string]any{"token": token})
 	if _, err := conn.Write(append(raw, '\n')); err != nil {
 		return fmt.Errorf("连接被控宿主失败：%w", err)
+	}
+	if pending != "" {
+		h.wmu.Lock()
+		_ = writeAgentFrame(conn, 'Q', []byte(pending))
+		h.wmu.Unlock()
 	}
 	go func() {
 		<-ctx.Done()

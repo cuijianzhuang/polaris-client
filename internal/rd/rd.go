@@ -123,7 +123,8 @@ func VerifyTag(shared []byte, sessionID, sdp, nonce, tag string) bool {
 
 // InputEvent is one message on the "input" data channel.
 type InputEvent struct {
-	Type      string `json:"type"` // mouse | key | clipboard | ping
+	Type      string `json:"type"`           // mouse | key | clipboard | ping | quality | keyframe
+	Tier      string `json:"tier,omitempty"` // quality: auto|smooth|balanced|clear
 	X         int    `json:"x,omitempty"`
 	Y         int    `json:"y,omitempty"`
 	Button    string `json:"button,omitempty"`
