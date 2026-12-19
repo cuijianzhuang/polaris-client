@@ -169,6 +169,10 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, svc.SetRDAccessPassword(pw)
 	case "SetRDTempCode":
 		return svc.SetRDTempCode()
+	case "SetRDPermissions":
+		in, _ := arg[bool](args, 0)
+		cb, _ := arg[bool](args, 1)
+		return nil, svc.SetRDPermissions(in, cb)
 	case "SetRDConfig":
 		a, _ := arg[bool](args, 0)
 		m, _ := arg[string](args, 1)
