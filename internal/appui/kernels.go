@@ -17,6 +17,7 @@ import (
 
 	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/proxy"
+	"github.com/cuijianzhuang/polaris-client/internal/rd"
 )
 
 // KernelInfo is one data-plane kernel's install state, shown on
@@ -82,7 +83,61 @@ func (s *Service) Kernels() []KernelInfo {
 		ov.Detail = "未检测到，请安装 OpenVPN 后把二进制放进 PATH 或状态目录的 bin/"
 	}
 	out = append(out, ov)
+	// FFmpeg (remote-desktop capture kernel)
+	ff := KernelInfo{Name: "FFmpeg", Version: rd.FFmpegVersion}
+	if p, err := rd.FindFFmpeg(s.Dir); err == nil {
+		ff.Status = "installed"
+		ff.Detail = "远控抓屏 · " + p
+		if v := binVersion(p, "-version"); v != "" {
+			ff.Detail = v + " · " + p
+		}
+	} else {
+		ff.Status = "missing"
+		ff.Detail = "远控抓屏需要；未安装时首次被控会自动下载钉版构建"
+	}
+	out = append(out, ff)
 	return out
+}
+
+// InstallFFmpeg provisions the capture kernel: pinned,
+// digest-verified static build into bin/ on Windows/Linux;
+// Homebrew on macOS (no pinned static build, same route as
+// OpenVPN).
+func (s *Service) InstallFFmpeg() (string, error) {
+	if _, err := rd.FindFFmpeg(s.Dir); err == nil {
+		return "", nil
+	}
+	if runtime.GOOS != "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		_, err := rd.EnsureFFmpeg(ctx, s.Dir)
+		return "", err
+	}
+	brew := ""
+	for _, cand := range []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"} {
+		if _, err := os.Stat(cand); err == nil {
+			brew = cand
+			break
+		}
+	}
+	if brew == "" {
+		return "", fmt.Errorf("未找到 Homebrew：先装 Homebrew（brew.sh），或手动安装 ffmpeg 后把二进制放进 bin/")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, brew, "install", "ffmpeg").CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		tail := ""
+		if len(lines) > 0 {
+			tail = lines[len(lines)-1]
+		}
+		return "", fmt.Errorf("brew install ffmpeg 失败：%s", tail)
+	}
+	if _, err := rd.FindFFmpeg(s.Dir); err != nil {
+		return "", fmt.Errorf("安装完成但仍未检测到 ffmpeg，请重启应用再看")
+	}
+	return "", nil
 }
 
 // ResetSingBox removes the downloaded sing-box binary so the

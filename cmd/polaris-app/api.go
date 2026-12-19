@@ -130,6 +130,8 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, svc.ResetSingBox()
 	case "InstallSingBox":
 		return svc.InstallSingBox()
+	case "InstallFFmpeg":
+		return svc.InstallFFmpeg()
 	case "InstallOpenVPN":
 		return svc.InstallOpenVPN()
 	case "InstallWireGuard":
