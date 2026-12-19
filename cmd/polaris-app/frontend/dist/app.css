@@ -32,7 +32,7 @@ body {
 /* sidebar */
 .side { width: 214px; flex: none; background: var(--side); backdrop-filter: blur(22px) saturate(1.7); border-right: 1px solid var(--line); padding: 16px 12px 14px; display: flex; flex-direction: column; position: relative; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
-.brand .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(180deg, #0a84ff, #0066cc); display: grid; place-items: center; color: #fff; box-shadow: 0 1px 3px rgba(0,102,204,.4); font-size: 16px; font-weight: 700; }
+.brand .logo { width: 30px; height: 30px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,102,204,.4); object-fit: cover; }
 .brand b { font-size: 15px; }
 .brand small { display: block; color: var(--secondary); font-size: 10.5px; margin-top: 1px; }
 .nav { display: flex; flex-direction: column; gap: 2px; }
@@ -142,7 +142,7 @@ body {
 .field input { width: 100%; background: var(--input); border: 1px solid var(--line2); border-radius: 8px; padding: 9px 12px; font-size: 13.5px; color: var(--text); font-family: inherit; outline: none; }
 .field input:focus { border-color: var(--acc); box-shadow: 0 0 0 3.5px var(--acc-dim); }
 .loginwrap { max-width: 400px; margin: 26px auto; text-align: center; }
-.loginwrap .logo { width: 56px; height: 56px; border-radius: 14px; margin: 0 auto 14px; background: linear-gradient(180deg, #0a84ff, #0066cc); display: grid; place-items: center; color: #fff; font-size: 28px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,102,204,.35); }
+.loginwrap .logo { width: 56px; height: 56px; border-radius: 14px; margin: 0 auto 14px; box-shadow: 0 4px 14px rgba(0,102,204,.35); object-fit: cover; display: block; }
 .loginwrap h4 { font-size: 18px; font-weight: 700; }
 .loginwrap p { color: var(--muted); font-size: 12.5px; margin: 7px 0 20px; line-height: 1.7; }
 .loginwrap .field { text-align: left; }
@@ -210,7 +210,7 @@ body {
 .phead { margin-bottom: 20px; }
 .phead h3 { font-size: 24px; }
 .card, .hero { border-radius: 16px; }
-.brand .logo { border-radius: 9px; box-shadow: 0 2px 6px rgba(0,102,204,.35), inset 0 1px 0 rgba(255,255,255,.25); }
+.brand .logo { border-radius: 9px; box-shadow: 0 2px 6px rgba(0,102,204,.35); }
 .nav a { border-radius: 9px; transition: background .12s; }
 .nav a:hover { background: rgba(128,128,140,.10); }
 .nav a.on { background: var(--acc-dim); }
