@@ -79,7 +79,7 @@ function render() {
   $("modMeshR").textContent = first ? "握手 " + ago(first.lastHandshakeAt) : "—";
   const pm = snap.proxyMode === "tun" ? "TUN" : "系统代理";
   $("dotProxy").className = "dot" + (snap.proxySet ? " on" : "");
-  $("modProxySt").textContent = snap.proxySet ? "运行中" : "未配置";
+  $("modProxySt").textContent = snap.proxyError ? "异常" : snap.proxyRunning ? "运行中" : snap.proxySet ? "未运行" : "未配置";
   $("modProxyTx").textContent = "sing-box · " + pm + " 模式" + (snap.proxySet ? "，订阅已配置。" : "，登录后自动获取订阅。");
   $("modProxyL").textContent = "模式 " + pm;
   $("modProxyR").textContent = snap.proxySet ? "订阅已同步" : "—";
@@ -103,7 +103,7 @@ function render() {
   // proxy page
   document.querySelectorAll("#proxySeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === snap.proxyMode));
   $("proxyModeNow").textContent = pm;
-  $("proxySub").textContent = snap.proxySet ? "已配置（登录后自动获取）" : "未配置";
+  $("proxySub").textContent = snap.proxyError ? "启动失败：" + snap.proxyError : snap.proxySet ? "已配置（登录后自动获取）" : "未配置";
   // account
   $("acctCard").innerHTML = snap.enrolled
     ? `<div class="kv"><span class="k">用户</span><span class="v">${esc(snap.username)}</span></div>

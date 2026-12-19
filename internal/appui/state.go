@@ -22,16 +22,18 @@ import (
 // the account card showed 未登录 and the settings page showed a
 // dash for the panel address even on a healthy, enrolled client.
 type Snapshot struct {
-	Enrolled   bool               `json:"enrolled"`
-	Username   string             `json:"username"`
-	DeviceName string             `json:"deviceName"`
-	PanelURL   string             `json:"panelURL"`
-	Suspended  bool               `json:"suspended"`
-	ProxyMode  string             `json:"proxyMode"`
-	ProxySet   bool               `json:"proxySet"`
-	OVPN       bool               `json:"ovpn"`
-	Preferred  string             `json:"preferred"`
-	Mesh       []store.MeshStatus `json:"mesh"`
+	Enrolled     bool               `json:"enrolled"`
+	Username     string             `json:"username"`
+	DeviceName   string             `json:"deviceName"`
+	PanelURL     string             `json:"panelURL"`
+	Suspended    bool               `json:"suspended"`
+	ProxyMode    string             `json:"proxyMode"`
+	ProxySet     bool               `json:"proxySet"`
+	ProxyRunning bool               `json:"proxyRunning"`
+	ProxyError   string             `json:"proxyError,omitempty"`
+	OVPN         bool               `json:"ovpn"`
+	Preferred    string             `json:"preferred"`
+	Mesh         []store.MeshStatus `json:"mesh"`
 
 	// Plan & entitlements from the cached /wg-client/me answer
 	// (me.json). HasMe is false until the panel first answers —
@@ -57,7 +59,15 @@ func LoadSnapshot(dir string) Snapshot {
 		v.Username = st.Username
 		v.DeviceName = st.DeviceName
 		v.PanelURL = store.EffectivePanelURL(st)
-		v.ProxySet = st.SubURL != ""
+		// The subscription normally arrives via the panel with the
+		// device token — a stored URL is only the fallback source.
+		v.ProxySet = st.SubURL != "" || st.DeviceToken != ""
+	}
+	if ps, ok := store.ReadProxyStatus(dir); ok {
+		// The daemon's own report is authoritative when present.
+		v.ProxySet = ps.Configured || v.ProxySet
+		v.ProxyRunning = ps.Running
+		v.ProxyError = ps.Error
 	}
 	v.Suspended = store.Suspended(dir)
 	v.Preferred = store.PreferredInbound(dir)
