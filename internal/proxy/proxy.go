@@ -281,6 +281,10 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 	if err != nil {
 		return err
 	}
+	// Remote rule-sets are a startup single point of failure (one
+	// 404 = sing-box refuses to start): localize them first, and
+	// prune the ones that cannot be fetched at all.
+	raw, _ = LocalizeRuleSets(ctx, raw, r.ConfigDir, r.logf)
 	mode := r.mode()
 	var prepared []byte
 	if mode == "tun" {
