@@ -7,6 +7,7 @@ import (
 
 	"github.com/cuijianzhuang/polaris-client/internal/appui"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/rd"
 )
 
@@ -155,6 +156,35 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, svc.RespondPending(id, ok)
 	case "RDHosts":
 		return svc.RDHosts()
+	case "ProxyGroups":
+		groups, err := svc.ProxyGroups()
+		m := map[string]any{"groups": groups}
+		if err != nil {
+			m["error"] = err.Error()
+		}
+		if groups == nil {
+			m["groups"] = []proxy.ClashGroup{}
+		}
+		return m, nil
+	case "ProxySelect":
+		g, _ := arg[string](args, 0)
+		n, _ := arg[string](args, 1)
+		return nil, svc.ProxySelect(g, n)
+	case "ProxyDelay":
+		n, _ := arg[string](args, 0)
+		return svc.ProxyDelay(n)
+	case "ProxyRules":
+		return svc.ProxyRules(), nil
+	case "ProxyRuleAdd":
+		t, _ := arg[string](args, 0)
+		v, _ := arg[string](args, 1)
+		a, _ := arg[string](args, 2)
+		return nil, svc.ProxyRuleAdd(t, v, a)
+	case "ProxyRuleDelete":
+		t, _ := arg[string](args, 0)
+		v, _ := arg[string](args, 1)
+		a, _ := arg[string](args, 2)
+		return nil, svc.ProxyRuleDelete(t, v, a)
 	case "OVPNProfiles":
 		names, selected := svc.OVPNProfiles()
 		return map[string]any{"profiles": names, "selected": selected}, nil

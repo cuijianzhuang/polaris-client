@@ -95,6 +95,22 @@
         <textarea id="ovpnContent" class="txt" rows="4" placeholder="把 .ovpn 文件内容粘贴到这里" style="width:100%;margin-top:8px" spellcheck="false"></textarea>
       </div>
     </div>
+      <div class="gap"></div>
+      <div class="card">
+        <div class="kv"><span class="k"><b>节点选择</b><small>切换订阅节点组的出口，选择会被 sing-box 记住；代理未运行时为空</small></span><span class="v"><button class="btn small" id="btnNodesRefresh">刷新</button></span></div>
+        <div id="nodeGroups"></div>
+      </div>
+      <div class="gap"></div>
+      <div class="card">
+        <div class="kv"><span class="k"><b>分流规则</b><small>本地规则优先于订阅自带规则（DNS 劫持规则除外），保存后代理自动重启生效</small></span></div>
+        <div id="ruleList"></div>
+        <div class="kv"><span class="k">新增规则</span><span class="v" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select id="ruleType" class="txt" style="width:118px"><option value="domain-suffix">域名后缀</option><option value="domain">域名精确</option><option value="domain-keyword">域名关键字</option><option value="ip-cidr">IP 网段</option></select>
+          <input id="ruleValue" class="txt" placeholder="如 example.com" style="width:168px" autocomplete="off" spellcheck="false">
+          <select id="ruleAction" class="txt" style="width:92px"><option value="proxy">走代理</option><option value="direct">直连</option><option value="block">拦截</option></select>
+          <button class="btn" id="btnRuleAdd">添加</button></span></div>
+      </div>
+    </div>
 
     <!-- 远程桌面 -->
     <div class="view" id="view-rd">

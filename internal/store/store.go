@@ -239,6 +239,60 @@ type ProxyStatus struct {
 	Mode       string `json:"mode"`
 	Error      string `json:"error,omitempty"`
 	UpdatedAt  int64  `json:"updatedAt"`
+	// ClashAPI is the running config's Clash API endpoint
+	// (host:port), for the app's node picker.
+	ClashAPI string `json:"clashApi,omitempty"`
+}
+
+// ProxyRule is one local split-routing rule (proxy-rules.json),
+// edited in the app and merged into the sing-box config by the
+// daemon on every proxy cycle.
+type ProxyRule struct {
+	Type   string `json:"type"` // domain | domain-suffix | domain-keyword | ip-cidr
+	Value  string `json:"value"`
+	Action string `json:"action"` // proxy | direct | block
+}
+
+func ProxyRulesPath(dir string) string { return filepath.Join(dir, "proxy-rules.json") }
+
+func ReadProxyRules(dir string) []ProxyRule {
+	raw, err := os.ReadFile(ProxyRulesPath(dir))
+	if err != nil {
+		return nil
+	}
+	var rules []ProxyRule
+	if json.Unmarshal(raw, &rules) != nil {
+		return nil
+	}
+	return rules
+}
+
+// WriteProxyRules persists the rule set (0644: written by the app
+// as the user, read by the daemon possibly running as root).
+func WriteProxyRules(dir string, rules []ProxyRule) error {
+	if rules == nil {
+		rules = []ProxyRule{}
+	}
+	raw, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	p := ProxyRulesPath(dir)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	_ = os.Chmod(p, 0o644)
+	return nil
+}
+
+// ProxyRulesStamp fingerprints the rules file for change
+// detection (mtime+size; "" when absent).
+func ProxyRulesStamp(dir string) string {
+	fi, err := os.Stat(ProxyRulesPath(dir))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
 }
 
 func proxyStatusPath(dir string) string { return filepath.Join(dir, "proxy-status.json") }

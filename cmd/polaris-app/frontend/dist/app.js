@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const MOCK = {
   enrolled: true, username: "cui", deviceName: "home-pc",
   panelURL: "https://polaris.cuijianzhuang.com", suspended: false,
-  proxyMode: "tun", proxySet: true, ovpn: false, preferred: "ib1",
+  proxyMode: "tun", proxySet: true, proxyRunning: true, ovpn: false, preferred: "ib1",
   hasMe: true, planName: "专业版", planStatus: "active", planExpiresAt: Math.floor(Date.now() / 1000) + 30 * 86400,
   planUpload: 5368709120, planDownload: 28991029248, planTotal: 214748364800, accountExpiresAt: 0, rdEntitled: true,
   mesh: [
@@ -140,6 +140,64 @@ async function refresh() {
   const pend = A ? await call("Pending") : (window.__mockPending || []);
   renderPending(pend || []);
   paintOVPN();
+  paintNodes();
+  paintRules();
+}
+
+let mockGroups = [{ name: "节点选择", type: "Selector", now: "Tokyo-Hy2", members: [
+  { name: "Tokyo-Hy2", type: "Hysteria2" }, { name: "HK-VLESS", type: "VLESS" }, { name: "SG-TUIC", type: "TUIC" }] }];
+let mockRules = [{ type: "domain-suffix", value: "corp.internal", action: "direct" }];
+const delayCache = {};
+async function paintNodes() {
+  const box = $("nodeGroups");
+  if (!box) return;
+  let groups = null, err = "";
+  if (A) {
+    const r = await call("ProxyGroups");
+    if (r) { groups = r.groups || []; err = r.error || ""; }
+  } else if (snap && snap.proxyRunning) groups = mockGroups;
+  if (!groups) { box.innerHTML = '<div class="empty">代理未运行</div>'; return; }
+  if (!groups.length) { box.innerHTML = '<div class="empty">' + (err ? "读不到节点组（" + esc(err) + "）" : "当前配置没有可选节点组") + "</div>"; return; }
+  box.innerHTML = groups.map((g) => `
+    <div class="kv"><span class="k"><b>${esc(g.name)}</b><small>当前出口：${esc(g.now || "—")}</small></span></div>
+    ${g.members.map((m) => `
+    <div class="kv"><span class="k" style="padding-left:16px">${m.name === g.now ? "●" : "○"} ${esc(m.name)}<small>${esc(m.type || "")}</small></span>
+      <span class="v" style="display:flex;gap:8px;align-items:center">
+        <span class="mono">${delayCache[m.name] != null ? delayCache[m.name] + " ms" : ""}</span>
+        <button class="btn small" data-delay="${esc(m.name)}">测速</button>
+        ${m.name === g.now ? '<span class="tag">使用中</span>' : `<button class="btn small" data-gsel="${esc(g.name)}" data-nsel="${esc(m.name)}">切换</button>`}
+      </span></div>`).join("")}`).join("");
+  document.querySelectorAll("[data-gsel]").forEach((b) => b.onclick = async () => {
+    if (A) { const r = await call("ProxySelect", b.dataset.gsel, b.dataset.nsel); if (r === undefined) return; }
+    else mockGroups.forEach((g) => { if (g.name === b.dataset.gsel) g.now = b.dataset.nsel; });
+    toast("已切换到 " + b.dataset.nsel); paintNodes();
+  });
+  document.querySelectorAll("[data-delay]").forEach((b) => b.onclick = async () => {
+    const name = b.dataset.delay;
+    delayCache[name] = "…"; paintNodes();
+    if (A) { const d = await call("ProxyDelay", name); delayCache[name] = (d == null || d < 0) ? "超时" : d; }
+    else delayCache[name] = 42 + Math.floor(Math.random() * 60);
+    paintNodes();
+  });
+}
+
+const RULE_TYPE_LABEL = { "domain": "域名精确", "domain-suffix": "域名后缀", "domain-keyword": "域名关键字", "ip-cidr": "IP 网段" };
+const RULE_ACT_LABEL = { proxy: "走代理", direct: "直连", block: "拦截" };
+async function paintRules() {
+  const box = $("ruleList");
+  if (!box) return;
+  const rules = A ? await call("ProxyRules") : mockRules;
+  box.innerHTML = (rules && rules.length) ? rules.map((r) => `
+    <div class="kv"><span class="k">${esc(RULE_TYPE_LABEL[r.type] || r.type)} · <span class="mono">${esc(r.value)}</span></span>
+      <span class="v" style="display:flex;gap:8px;align-items:center"><span class="tag">${esc(RULE_ACT_LABEL[r.action] || r.action)}</span>
+      <button class="btn small" data-rdel="${esc(r.type)}|${esc(r.value)}|${esc(r.action)}">删除</button></span></div>`).join("")
+    : '<div class="empty">暂无本地规则</div>';
+  document.querySelectorAll("[data-rdel]").forEach((b) => b.onclick = async () => {
+    const [t, v, a] = b.dataset.rdel.split("|");
+    if (A) { const r = await call("ProxyRuleDelete", t, v, a); if (r === undefined) return; }
+    else mockRules = mockRules.filter((x) => !(x.type === t && x.value === v && x.action === a));
+    toast("规则已删除，代理将自动重启生效"); paintRules();
+  });
 }
 
 let mockOVPN = { profiles: ["default"], selected: "default" };
@@ -368,6 +426,15 @@ $("umLogout").onclick = async () => {
 };
 $("btnSuspend").onclick = async () => { await call("SetSuspended", !(snap && snap.suspended)); if (!A && snap) snap.suspended = !snap.suspended; refresh(); };
 document.querySelectorAll("#proxySeg button").forEach((b) => b.onclick = async () => { await call("SetProxyMode", b.dataset.m); if (!A) MOCK.proxyMode = b.dataset.m; refresh(); });
+$("btnNodesRefresh").onclick = () => paintNodes();
+$("btnRuleAdd").onclick = async () => {
+  const t = $("ruleType").value, v = ($("ruleValue").value || "").trim(), a = $("ruleAction").value;
+  if (!v) { toast("先填规则值（域名或 IP 网段）"); return; }
+  if (A) { const r = await call("ProxyRuleAdd", t, v, a); if (r === undefined) return; }
+  else { if (mockRules.some((x) => x.type === t && x.value === v && x.action === a)) { toast("这条规则已存在"); return; } mockRules.push({ type: t, value: v, action: a }); }
+  $("ruleValue").value = "";
+  toast("规则已添加，代理将自动重启生效"); paintRules();
+};
 $("btnOvpnSave").onclick = async () => {
   const name = ($("ovpnName").value || "").trim();
   const content = $("ovpnContent").value || "";
