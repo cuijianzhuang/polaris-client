@@ -115,6 +115,12 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   （文件名清洗防穿越、重名自动加序号），远控页「收到的
   文件」卡列最近记录。会话权限新增「文件」开关，关掉后
   对方发送会被拒绝并提示。字节只走组网隧道，不经面板。
+- **原生抓屏 P1（Windows DXGI）**：被控抓屏改走 DXGI
+  Desktop Duplication（纯 syscall COM，无 cgo），BGRA 帧
+  经管道喂现有 ffmpeg 编码；静态画面复用上一帧。原生
+  初始化/运行失败自动回退 gdigrab，同一会话内完成。
+  设计与分期见 docs/native-capture.md（P2 macOS
+  ScreenCaptureKit、P3 进程内硬编未开工）。
 - **安全桌面提示**：Windows 被控进入 UAC/登录等安全
   桌面时抓屏为黑，被控端检测输入桌面名称并通知主控
   「画面暂停，操作完成后自动恢复」，回到默认桌面自动
