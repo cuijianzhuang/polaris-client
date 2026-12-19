@@ -58,6 +58,8 @@ func main() {
 		err = cmdStatus(os.Args[2:])
 	case "daemon":
 		err = cmdDaemon(os.Args[2:])
+	case "service":
+		err = cmdService(os.Args[2:])
 	case "connect":
 		err = cmdSuspend(os.Args[2:], false)
 	case "disconnect":
@@ -100,6 +102,7 @@ commands:
   login       sign in via the panel (not yet available, see output)
   status      show registration state and joined inbounds
   daemon      run the client daemon (sync + tunnels) in the foreground
+  service     Windows: install|uninstall|start|stop|status the daemon service
   connect     allow the daemon to bring tunnels up
   disconnect  ask the daemon to tear tunnels down
   reregister  rotate this device's keypair and preshared key
@@ -423,32 +426,40 @@ func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
+	// Under the Windows SCM the same binary serves the service
+	// protocol instead of running in the foreground.
+	if handled, err := runAsServiceIfNeeded(*dirF); handled {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// A service-managed daemon starts at boot, usually BEFORE the
-	// user has enrolled in the app. Exiting on missing state would
-	// leave the client permanently inert (the app alone runs no data
-	// plane), so wait for the enrollment to appear instead.
+	runDaemonCore(ctx, *dirF)
+	return nil
+}
+
+// runDaemonCore waits for an enrollment to exist (a service starts
+// at boot, usually before the user has signed in in the app) and
+// then runs the data plane until ctx ends.
+func runDaemonCore(ctx context.Context, dirOverride string) {
 	var dir string
 	var st *store.State
 	for {
 		var err error
-		dir, st, err = loadDir(*dirF)
+		dir, st, err = loadDir(dirOverride)
 		if err == nil && st.Registered() {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-time.After(15 * time.Second):
 		}
 	}
 	d := daemon.New(dir, st, log.Default())
 	d.Version = version
 	if err := d.Run(ctx); err != nil {
-		return err
+		log.Printf("daemon: %v", err)
 	}
-	return nil
 }
 
 func cmdSuspend(args []string, on bool) error {
