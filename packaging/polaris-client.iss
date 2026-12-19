@@ -40,5 +40,12 @@ Name: "{group}\Polaris Client Console"; Filename: "{app}\polaris-client.exe"; Pa
 Name: "{group}\Polaris Client (daemon)"; Filename: "{app}\polaris-client.exe"; Parameters: "daemon"; WorkingDir: "{app}"
 
 [Run]
+; Register and start the daemon service during setup (admin setup):
+; without it a Windows install has no data plane, like macOS before
+; its LaunchDaemon. Runs before the postinstall app launch below.
+Filename: "{app}\polaris-client.exe"; Parameters: "service install"; Flags: runhidden waituntilterminated
 Filename: "{app}\polaris-app.exe"; Description: "Launch Polaris Client"; Flags: postinstall skipifsilent nowait
 Filename: "{app}\polaris-client.exe"; Parameters: "version"; Description: "Show installed version"; Flags: postinstall skipifsilent nowait unchecked
+
+[UninstallRun]
+Filename: "{app}\polaris-client.exe"; Parameters: "service uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "PolarisSvcRemove"
