@@ -93,6 +93,12 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   存账密走 --auth-user-pass，remove 即断开。口径：OpenVPN 是组网的
   第二承载（仅服务端中继，设备互访需入站开启客户端互访）；入站若开
   了密码+TOTP，验证码 30 秒一变、无人值守请用纯证书 profile。
+  **多配置切换**：profile 按名字存放在 `ovpn-profiles/<名字>.ovpn`
+  （旧版单文件自动迁移为 `default`），`ovpn list / use <名字> /
+  remove [名字]` 管理；桌面应用「代理」页有同样的配置列表、切换与
+  粘贴导入。切换后 daemon 数秒内自动以新配置重连；账密文件各配置
+  共用（VPN 账号是按用户而非按入站的）。WireGuard 组网的多入站
+  切换在「组网」页：钉住一个入站后其余待命，不钉则全部连接。
 
 - **自动更新（消费端）**：更新源为面板分发 feed
   （`GET /wg-client/client-update`，需面板开启客户端分发），面板

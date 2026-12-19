@@ -155,6 +155,19 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, svc.RespondPending(id, ok)
 	case "RDHosts":
 		return svc.RDHosts()
+	case "OVPNProfiles":
+		names, selected := svc.OVPNProfiles()
+		return map[string]any{"profiles": names, "selected": selected}, nil
+	case "OVPNSelect":
+		n, _ := arg[string](args, 0)
+		return nil, svc.OVPNSelect(n)
+	case "OVPNSave":
+		n, _ := arg[string](args, 0)
+		c, _ := arg[string](args, 1)
+		return nil, svc.OVPNSave(n, c)
+	case "OVPNDelete":
+		n, _ := arg[string](args, 0)
+		return nil, svc.OVPNDelete(n)
 	case "RDConnect":
 		u, _ := arg[string](args, 0)
 		d, _ := arg[string](args, 1)

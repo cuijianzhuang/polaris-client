@@ -290,15 +290,23 @@ func (d *Daemon) syncDNS(ctx context.Context) {
 // profile is stored and the client is not suspended.
 func (d *Daemon) runOVPN(ctx context.Context) {
 	loggedMissing := false
+	store.MigrateLegacyOVPNProfile(d.Dir)
 	for ctx.Err() == nil {
-		profile := store.OVPNProfilePath(d.Dir)
 		if store.Suspended(d.Dir) {
 			if !sleepCtx(ctx, 3*time.Second) {
 				return
 			}
 			continue
 		}
-		if _, err := os.Stat(profile); err != nil {
+		profile, ok := store.ActiveOVPNProfilePath(d.Dir)
+		if !ok {
+			if !sleepCtx(ctx, 3*time.Second) {
+				return
+			}
+			continue
+		}
+		fi, err := os.Stat(profile)
+		if err != nil {
 			if !sleepCtx(ctx, 3*time.Second) {
 				return
 			}
@@ -329,7 +337,15 @@ func (d *Daemon) runOVPN(ctx context.Context) {
 						cancel()
 						return
 					}
-					if _, err := os.Stat(profile); err != nil {
+					// A profile switch (or replacing the active
+					// profile's file) restarts openvpn onto the new
+					// selection.
+					np, nok := store.ActiveOVPNProfilePath(d.Dir)
+					if !nok || np != profile {
+						cancel()
+						return
+					}
+					if nfi, err := os.Stat(profile); err != nil || !nfi.ModTime().Equal(fi.ModTime()) || nfi.Size() != fi.Size() {
 						cancel()
 						return
 					}

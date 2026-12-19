@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -113,7 +114,7 @@ commands:
   proxy       proxy module (PX0): set-url <url> | clear-url | status
   panel-url   show or change the stored panel address (server migration)
   update      check the panel feed and install a newer client (--check / --rollback)
-  ovpn        OpenVPN access: set-profile <file> | set-auth | remove | status
+  ovpn        OpenVPN access: set-profile <file> | list | use <name> | remove [name] | set-auth | status
   ui          open the local web console (loopback only)
   rd          remote desktop: config | hosts | connect | respond | sessions
   node        node selection: list | use <tag|id> | auto (default: all nodes)
@@ -644,7 +645,7 @@ func cmdUpdate(args []string) error {
 
 func cmdOvpn(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: polaris-client ovpn set-profile <file.ovpn> | set-auth <user> <password> | clear-auth | remove | status [--config-dir <dir>]")
+		return fmt.Errorf("usage: polaris-client ovpn set-profile <file.ovpn> | list | use <name> | remove [name] | set-auth <user> <password> | clear-auth | status [--config-dir <dir>]")
 	}
 	sub := args[0]
 	rest := args[1:]
@@ -670,7 +671,7 @@ func cmdOvpn(args []string) error {
 	if err != nil {
 		return err
 	}
-	profilePath := store.OVPNProfilePath(dir)
+	store.MigrateLegacyOVPNProfile(dir)
 	authPath := store.OVPNAuthPath(dir)
 	switch sub {
 	case "set-profile":
@@ -681,11 +682,42 @@ func cmdOvpn(args []string) error {
 		if !strings.Contains(string(raw), "remote ") && !strings.Contains(string(raw), "client") {
 			return fmt.Errorf("%s does not look like an OpenVPN client profile (no remote/client directive)", profileFile)
 		}
-		if err := os.WriteFile(profilePath, raw, 0o600); err != nil {
+		name := strings.TrimSuffix(filepath.Base(profileFile), ".ovpn")
+		if !store.ValidOVPNProfileName(name) {
+			return fmt.Errorf("cannot derive a profile name from %q; rename the file to letters/digits/-/_/.", profileFile)
+		}
+		if err := store.SaveOVPNProfile(dir, name, raw); err != nil {
 			return err
 		}
-		fmt.Println("OpenVPN profile saved; the daemon will connect with it (external openvpn binary, supervised)")
+		if err := store.SetSelectedOVPNProfile(dir, name); err != nil {
+			return err
+		}
+		fmt.Printf("OpenVPN profile %q saved and selected; the daemon will connect with it (external openvpn binary, supervised)\n", name)
 		fmt.Println("note: if the inbound requires password+TOTP, the 6-digit code changes every 30s and cannot be automated — use a certificate-only profile for unattended use")
+		return nil
+	case "list":
+		names := store.ListOVPNProfiles(dir)
+		if len(names) == 0 {
+			fmt.Println("ovpn: no profiles stored")
+			return nil
+		}
+		sel := store.SelectedOVPNProfile(dir)
+		for _, n := range names {
+			mark := " "
+			if n == sel {
+				mark = "*"
+			}
+			fmt.Printf("%s %s\n", mark, n)
+		}
+		return nil
+	case "use":
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: polaris-client ovpn use <name> (see: ovpn list)")
+		}
+		if err := store.SetSelectedOVPNProfile(dir, rest[0]); err != nil {
+			return err
+		}
+		fmt.Printf("OpenVPN profile %q selected; the daemon will reconnect with it\n", rest[0])
 		return nil
 	case "set-auth":
 		if err := os.WriteFile(authPath, []byte(authUser+"\n"+authPass+"\n"), 0o600); err != nil {
@@ -698,16 +730,26 @@ func cmdOvpn(args []string) error {
 		fmt.Println("OpenVPN credentials removed")
 		return nil
 	case "remove":
-		_ = os.Remove(profilePath)
+		if len(rest) >= 1 {
+			if err := store.DeleteOVPNProfile(dir, rest[0]); err != nil {
+				return err
+			}
+			fmt.Printf("OpenVPN profile %q removed\n", rest[0])
+			return nil
+		}
+		for _, n := range store.ListOVPNProfiles(dir) {
+			_ = store.DeleteOVPNProfile(dir, n)
+		}
+		_ = os.Remove(store.OVPNProfilePath(dir))
 		_ = os.Remove(authPath)
-		fmt.Println("OpenVPN profile removed; the daemon will disconnect")
+		fmt.Println("OpenVPN profiles removed; the daemon will disconnect")
 		return nil
 	case "status":
-		if _, err := os.Stat(profilePath); err != nil {
+		if _, ok := store.ActiveOVPNProfilePath(dir); !ok {
 			fmt.Println("ovpn: no profile configured")
 			return nil
 		}
-		fmt.Println("ovpn: profile configured")
+		fmt.Printf("ovpn: profile configured (selected: %s)\n", store.SelectedOVPNProfile(dir))
 		if _, err := os.Stat(authPath); err == nil {
 			fmt.Println("ovpn: credentials stored")
 		}

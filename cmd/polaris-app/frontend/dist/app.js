@@ -139,6 +139,32 @@ async function refresh() {
   if (s) { snap = s; render(); }
   const pend = A ? await call("Pending") : (window.__mockPending || []);
   renderPending(pend || []);
+  paintOVPN();
+}
+
+let mockOVPN = { profiles: ["default"], selected: "default" };
+async function paintOVPN() {
+  const box = $("ovpnList");
+  if (!box) return;
+  const r = A ? await call("OVPNProfiles") : mockOVPN;
+  const names = (r && r.profiles) || [];
+  const sel = r && r.selected;
+  box.innerHTML = names.length ? names.map((n) => `
+    <div class="kv"><span class="k">${esc(n)}${n === sel ? ' <span class="tag">使用中</span>' : ""}</span>
+    <span class="v" style="display:flex;gap:8px">
+      ${n === sel ? "" : `<button class="btn small" data-ovpn-use="${esc(n)}">切换</button>`}
+      <button class="btn small" data-ovpn-del="${esc(n)}">删除</button>
+    </span></div>`).join("") : '<div class="empty">还没有保存任何 OpenVPN 配置，从下方导入一份 .ovpn</div>';
+  document.querySelectorAll("[data-ovpn-use]").forEach((b) => b.onclick = async () => {
+    if (A) await call("OVPNSelect", b.dataset.ovpnUse); else mockOVPN.selected = b.dataset.ovpnUse;
+    toast("已切换到 " + b.dataset.ovpnUse + "，daemon 将自动重连"); refresh();
+  });
+  document.querySelectorAll("[data-ovpn-del]").forEach((b) => b.onclick = async () => {
+    if (!(await appConfirm("删除 OpenVPN 配置「" + b.dataset.ovpnDel + "」？", true))) return;
+    if (A) await call("OVPNDelete", b.dataset.ovpnDel);
+    else mockOVPN.profiles = mockOVPN.profiles.filter((x) => x !== b.dataset.ovpnDel);
+    refresh();
+  });
 }
 
 function renderPending(pend) {
@@ -342,6 +368,16 @@ $("umLogout").onclick = async () => {
 };
 $("btnSuspend").onclick = async () => { await call("SetSuspended", !(snap && snap.suspended)); if (!A && snap) snap.suspended = !snap.suspended; refresh(); };
 document.querySelectorAll("#proxySeg button").forEach((b) => b.onclick = async () => { await call("SetProxyMode", b.dataset.m); if (!A) MOCK.proxyMode = b.dataset.m; refresh(); });
+$("btnOvpnSave").onclick = async () => {
+  const name = ($("ovpnName").value || "").trim();
+  const content = $("ovpnContent").value || "";
+  if (!name) { toast("先给配置起个名字"); return; }
+  if (!content.includes("remote ") && !content.includes("client")) { toast("内容不像 .ovpn 配置"); return; }
+  if (A) { const r = await call("OVPNSave", name, content); if (r === undefined) return; }
+  else { if (!mockOVPN.profiles.includes(name)) mockOVPN.profiles.push(name); mockOVPN.selected = name; }
+  $("ovpnName").value = ""; $("ovpnContent").value = "";
+  toast("配置已保存并启用"); refresh();
+};
 $("swProxyOn").onclick = async () => { const on = !$("swProxyOn").classList.contains("on"); await call("SetSuspended", !on); if (!A) MOCK.suspended = !on; refresh(); };
 $("swProxyLAN").onclick = async () => { const on = !$("swProxyLAN").classList.contains("on"); await call("SetProxyAllowLAN", on); if (!A) MOCK.proxyAllowLAN = on; refresh(); toast(on ? "已允许局域网连接，代理重启后生效" : "已关闭局域网连接"); };
 

@@ -381,6 +381,45 @@ func (s *Service) client() (*panel.Client, error) {
 	return panel.New(st.PanelURL, st.DeviceToken), nil
 }
 
+// --- OpenVPN profiles (multi-inbound selection) ---
+
+// OVPNProfiles lists the stored OpenVPN profiles and the one the
+// daemon will connect with. The legacy single profile migrates to
+// the name "default" on first read.
+func (s *Service) OVPNProfiles() (names []string, selected string) {
+	store.MigrateLegacyOVPNProfile(s.Dir)
+	names = store.ListOVPNProfiles(s.Dir)
+	if names == nil {
+		names = []string{}
+	}
+	return names, store.SelectedOVPNProfile(s.Dir)
+}
+
+// OVPNSelect switches the active OpenVPN profile; the daemon
+// notices within seconds and reconnects with the new one.
+func (s *Service) OVPNSelect(name string) error {
+	store.MigrateLegacyOVPNProfile(s.Dir)
+	return store.SetSelectedOVPNProfile(s.Dir, name)
+}
+
+// OVPNSave imports a profile from pasted .ovpn content and selects
+// it. The sanity check mirrors the CLI's: a client profile carries
+// a remote or client directive.
+func (s *Service) OVPNSave(name, content string) error {
+	if !strings.Contains(content, "remote ") && !strings.Contains(content, "client") {
+		return fmt.Errorf("内容不像 OpenVPN 客户端配置（缺少 remote/client 指令）")
+	}
+	if err := store.SaveOVPNProfile(s.Dir, strings.TrimSpace(name), []byte(content)); err != nil {
+		return err
+	}
+	return store.SetSelectedOVPNProfile(s.Dir, strings.TrimSpace(name))
+}
+
+// OVPNDelete removes one stored profile.
+func (s *Service) OVPNDelete(name string) error {
+	return store.DeleteOVPNProfile(s.Dir, name)
+}
+
 func (s *Service) RDHosts() ([]panel.RDHost, error) {
 	var hosts []panel.RDHost
 	var panelErr error
