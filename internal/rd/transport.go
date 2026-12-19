@@ -93,6 +93,19 @@ func (s *Session) sendStatus(msg string) {
 	}()
 }
 
+// sendClear clears a previous status notice on the controller.
+func (s *Session) sendClear() {
+	s.mu.Lock()
+	s.lastStatus = ""
+	in := s.Input
+	s.mu.Unlock()
+	if in == nil || in.ReadyState() != webrtc.DataChannelStateOpen {
+		return
+	}
+	raw, _ := json.Marshal(StatusEvent{Type: "status", Clear: true})
+	_ = in.SendText(string(raw))
+}
+
 func (s *Session) Close() {
 	if s.closed.Swap(true) {
 		return
@@ -239,7 +252,9 @@ func DialSessionWithTrack(ctx context.Context, hostAddr, sessionID, ourDeviceID,
 				sess.displays = st.Displays
 				sess.mu.Unlock()
 			}
-			if st.Error != "" {
+			if st.Clear {
+				sess.setHostError("")
+			} else if st.Error != "" {
 				sess.setHostError(st.Error)
 			}
 		}
@@ -508,6 +523,29 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		if qc != nil {
 			go qos.adapt(ctx, sess, qc, h.logf)
 		}
+		// Secure-desktop notice (Windows UAC/login): capture
+		// goes black there; tell the controller why, and clear
+		// the notice when the Default desktop returns.
+		go func() {
+			active := false
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				now := SecureDesktopActive()
+				if now == active {
+					continue
+				}
+				active = now
+				if now {
+					sess.sendStatus("对方处于安全桌面（UAC 提示/登录界面），画面暂停，操作完成后自动恢复")
+				} else {
+					sess.sendClear()
+				}
+			}
+		}()
 		if dc2 != nil {
 			// The agent reports its monitors after capture
 			// starts, possibly after the input channel opened;
