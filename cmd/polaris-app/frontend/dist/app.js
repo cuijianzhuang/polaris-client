@@ -125,7 +125,7 @@ async function call(name, ...args) {
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     return out.result;
-  } catch (e) { toast(String(e)); }
+  } catch (e) { toast(String(e).replace(/^Error:\s*/, "")); }
 }
 
 async function refresh() {
@@ -340,8 +340,8 @@ $("btnCopySelf").onclick = async () => {
 };
 
 /* ---------- session ---------- */
-let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true, viewerAliveAt = 0, sessOpenedAt = 0;
-const RD_TERMINAL = {rejected: "对方已拒绝", ended: "会话已结束", expired: "会话已过期", timeout: "对方同意超时，会话已被面板关闭", terminated: "会话已被终止"};
+let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true, viewerAliveAt = 0, viewerOpenedAt = 0;
+const RD_TERMINAL = {rejected: "对方已拒绝", ended: "会话已结束", expired: "会话已过期", timeout: "对方同意超时，会话已被面板关闭", terminated: "会话已被终止", unauthorized: "设备令牌已被面板拒绝：请在账户页退出后重新登录本设备，再重试"};
 function viewerPost(msg) { const f = $("viewerFrame"); if (f && f.contentWindow) f.contentWindow.postMessage(msg, "*"); }
 async function connect([uid, did, name], cred) {
   const id = A ? await call("RDConnect", uid, did, cred || "") : "mock-session";
@@ -349,7 +349,7 @@ async function connect([uid, did, name], cred) {
   startSession(id, did, name);
 }
 function startSession(id, did, name) {
-  curSession = id; viewerOpen = false; viewerAliveAt = 0; sessOpenedAt = Date.now();
+  curSession = id; viewerOpen = false; viewerAliveAt = 0; viewerOpenedAt = 0;
   $("sessTitle").textContent = "远程桌面 — " + name;
   $("sessStat").textContent = "等待对方同意…";
   $("session").classList.add("open");
@@ -380,19 +380,27 @@ function startSession(id, did, name) {
     }
     if ((st === "accepted" || st === "active") && !viewerOpen && A) {
       viewerOpen = true;
-      try {
-        const url = await call("OpenRDViewer", id, did);
+      // call() never throws (it toasts and returns undefined):
+      // an unchecked undefined url here set iframe src to the
+      // literal "undefined" and the viewer silently never loaded.
+      const url = await call("OpenRDViewer", id, did);
+      if (!url) {
+        viewerOpen = false;
+        $("sessStat").textContent = "画面建立失败（见上方提示）";
+      } else {
+        viewerOpenedAt = Date.now();
         $("viewerFrame").src = url;
         $("sessStat").textContent = "已同意，正在建立画面…";
-      } catch (e) {
-        viewerOpen = false;
-        $("sessStat").textContent = "画面建立失败：" + (e.message || e);
       }
     }
     // Viewer page never reported back: it did not load or its
     // bridge negotiation stalled. Say so instead of black.
-    if (viewerOpen && !viewerAliveAt && Date.now() - sessOpenedAt > 20000) {
-      $("sessStat").textContent = "画面建立超时：查看器无响应（可断开重试；对方日志查 grep 'rd:'）";
+    // 20 s from the viewer actually opening (not from the
+    // connect click — consent+dial alone can eat that budget
+    // and false-fire before the page even loads).
+    if (viewerOpen && viewerOpenedAt && !viewerAliveAt && Date.now() - viewerOpenedAt > 20000) {
+      $("sessStat").textContent = "画面建立超时：查看器无响应（可断开重试；本机日志查 rd: viewer，对方日志查 grep 'rd:'）";
+      if (A) call("RDViewerLog", "no state from viewer page 20s after open");
       viewerAliveAt = Date.now(); // warn once
     }
   }, 2000);
@@ -409,6 +417,9 @@ $("btnSessEnd").onclick = async () => {
 window.addEventListener("message", (e) => {
   if (e.data && e.data.rdstate) {
     viewerAliveAt = Date.now();
+    if (A && (e.data.rdstate === "failed" || e.data.rdstate === "no-frame")) {
+      call("RDViewerLog", e.data.rdstate + ": " + (e.data.detail || ""));
+    }
     $("sessStat").textContent = e.data.detail
       || {connected: "已连接", connecting: "连接中…", disconnected: "连接中断", failed: "连接失败", closed: "已断开"}[e.data.rdstate]
       || e.data.rdstate;

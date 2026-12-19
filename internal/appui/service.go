@@ -3,7 +3,9 @@ package appui
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"runtime"
@@ -370,13 +372,15 @@ func (s *Service) SetRDConfig(allow bool, mode string) error {
 // state (allowHost as the panel believes it, whether an access
 // password is set, temp-code expiry).
 func (s *Service) RDPanelSettings() (*panel.RDSettings, error) {
-	cli, err := s.client()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return cli.RDSettings(ctx)
+	var out *panel.RDSettings
+	err := s.panelCall(func(cli *panel.Client) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var err error
+		out, err = cli.RDSettings(ctx)
+		return err
+	})
+	return out, err
 }
 
 // SetRDAccessPassword sets the unattended password on the panel
@@ -385,14 +389,12 @@ func (s *Service) SetRDAccessPassword(pw string) error {
 	if len(pw) < 4 {
 		return fmt.Errorf("密码至少 4 位")
 	}
-	cli, err := s.client()
-	if err != nil {
+	return s.panelCall(func(cli *panel.Client) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, err := cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{AccessPassword: &pw})
 		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	_, err = cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{AccessPassword: &pw})
-	return err
+	})
 }
 
 // SetRDTempCode generates a fresh 6-digit temporary code on the
@@ -403,14 +405,14 @@ func (s *Service) SetRDTempCode() (string, error) {
 		return "", err
 	}
 	code := fmt.Sprintf("%06d", (int(b[0])<<16|int(b[1])<<8|int(b[2]))%1000000)
-	cli, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	minutes := 10
-	if _, err := cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{TempCode: &code, TempCodeMinutes: &minutes}); err != nil {
+	err := s.panelCall(func(cli *panel.Client) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, err := cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{TempCode: &code, TempCodeMinutes: &minutes})
+		return err
+	})
+	if err != nil {
 		return "", err
 	}
 	return code, nil
@@ -444,11 +446,56 @@ func (s *Service) RespondPending(sessionID string, accept bool) error {
 }
 
 func (s *Service) client() (*panel.Client, error) {
+	cli, _, err := s.clientWithToken()
+	return cli, err
+}
+
+func (s *Service) clientWithToken() (*panel.Client, string, error) {
 	st, err := store.Load(s.Dir)
 	if err != nil || st.DeviceToken == "" {
-		return nil, fmt.Errorf("not enrolled")
+		return nil, "", fmt.Errorf("尚未登录：请先在账户页登录本设备")
 	}
-	return panel.New(st.PanelURL, st.DeviceToken), nil
+	// Same panel-address resolution as the daemon: the stored
+	// address alone can point at a stale host after a migration
+	// the env override already knows about.
+	return panel.New(store.EffectivePanelURL(st), st.DeviceToken), st.DeviceToken, nil
+}
+
+// friendlyPanelErr turns panel auth failures into an actionable
+// Chinese message. A bare "device token rejected" toast (field
+// failure 2026-12-20, Mac controller) tells the user nothing
+// about the fix: the token was rotated/revoked (re-login mints a
+// new one and revokes the old), so sign in again on this device.
+func friendlyPanelErr(err error) error {
+	switch {
+	case errors.Is(err, panel.ErrUnauthorized):
+		return fmt.Errorf("设备令牌已被面板拒绝（可能已重新登录或令牌被吊销）：请在账户页退出后重新登录本设备，再重试")
+	case errors.Is(err, panel.ErrRevoked):
+		return fmt.Errorf("本设备已被面板吊销：请在账户页重新登录本设备，再重试")
+	default:
+		return err
+	}
+}
+
+// panelCall runs fn with a fresh panel client. On a token
+// rejection it reloads the state file once and retries when the
+// on-disk token changed under us (re-login in another window /
+// daemon rotation racing this call) — the app reads state per
+// call, but a rotation between load and request still 401s.
+// A rejection that survives the retry becomes friendlyPanelErr.
+func (s *Service) panelCall(fn func(cli *panel.Client) error) error {
+	cli, token, err := s.clientWithToken()
+	if err != nil {
+		return err
+	}
+	err = fn(cli)
+	if errors.Is(err, panel.ErrUnauthorized) || errors.Is(err, panel.ErrRevoked) {
+		if cli2, token2, err2 := s.clientWithToken(); err2 == nil && token2 != token {
+			log.Printf("rd: device token rotated on disk; retrying panel call with the fresh login")
+			err = fn(cli2)
+		}
+	}
+	return friendlyPanelErr(err)
 }
 
 // --- OpenVPN profiles (multi-inbound selection) ---
@@ -584,14 +631,13 @@ func (s *Service) ProxyRuleDelete(typ, value, action string) error {
 
 func (s *Service) RDHosts() ([]panel.RDHost, error) {
 	var hosts []panel.RDHost
-	var panelErr error
-	if cli, err := s.client(); err != nil {
-		panelErr = err
-	} else {
+	panelErr := s.panelCall(func(cli *panel.Client) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		hosts, panelErr = cli.RDHosts(ctx)
-		cancel()
-	}
+		defer cancel()
+		var err error
+		hosts, err = cli.RDHosts(ctx)
+		return err
+	})
 	hosts = mergeLANHosts(hosts, s.lanPeers())
 	recent := store.ReadRDRecent(s.Dir)
 	for i := range hosts {
@@ -658,15 +704,18 @@ func mergeLANHosts(hosts []panel.RDHost, peers []store.LANPeer) []panel.RDHost {
 // both slots; the panel validates only the one matching the
 // host's consent mode and ignores the other.
 func (s *Service) RDConnect(hostUserID, hostDeviceID, credential string) (string, error) {
-	cli, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{
-		HostUserID: hostUserID, HostDeviceID: hostDeviceID,
-		AccessPassword: credential, TempCode: credential,
+	var sess *panel.RDSessionView
+	var cli *panel.Client
+	err := s.panelCall(func(c *panel.Client) error {
+		cli = c
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var err error
+		sess, err = c.RDCreateSession(ctx, panel.RDCreateSessionRequest{
+			HostUserID: hostUserID, HostDeviceID: hostDeviceID,
+			AccessPassword: credential, TempCode: credential,
+		})
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -703,6 +752,21 @@ func (s *Service) watchSession(cli *panel.Client, id string) {
 		inbox, err := cli.RDInbox(ctx, since, 10)
 		cancel()
 		if err != nil {
+			if errors.Is(err, panel.ErrUnauthorized) || errors.Is(err, panel.ErrRevoked) {
+				// Token rotated under the watcher: rebuild the
+				// client from disk once; if the fresh token is
+				// also rejected, surface it as a terminal
+				// status instead of polling a dead session.
+				if cli2, err2 := s.client(); err2 == nil {
+					cli = cli2
+					continue
+				}
+				log.Printf("rd: session %s watch: %v", id, friendlyPanelErr(err))
+				s.mu.Lock()
+				s.sessions[id] = "unauthorized"
+				s.mu.Unlock()
+				return
+			}
 			time.Sleep(2 * time.Second)
 			continue
 		}
@@ -724,14 +788,17 @@ func (s *Service) watchSession(cli *panel.Client, id string) {
 // owner this client does not know (another user's device): the
 // panel resolves the account from the ID alone.
 func (s *Service) RDConnectByID(deviceID, credential string) (string, error) {
-	cli, err := s.client()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	sess, err := cli.RDConnectByID(ctx, panel.RDConnectByIDRequest{
-		DeviceID: deviceID, AccessPassword: credential, TempCode: credential,
+	var sess *panel.RDSessionView
+	var cli *panel.Client
+	err := s.panelCall(func(c *panel.Client) error {
+		cli = c
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var err error
+		sess, err = c.RDConnectByID(ctx, panel.RDConnectByIDRequest{
+			DeviceID: deviceID, AccessPassword: credential, TempCode: credential,
+		})
+		return err
 	})
 	if err != nil {
 		return "", err
