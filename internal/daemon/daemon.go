@@ -714,7 +714,7 @@ func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) er
 		if !snap.Changed && r.applier != nil {
 			continue
 		}
-		if err := r.renderAndApply(snap); err != nil {
+		if err := r.renderAndApply(ctx, snap); err != nil {
 			d.log.Printf("inbound %s: %v", in.Tag, err)
 			if !sleepCtx(ctx, 5*time.Second) {
 				return nil
@@ -727,7 +727,22 @@ func (d *Daemon) runInbound(ctx context.Context, index int, in panel.Inbound) er
 
 // renderAndApply renders the snapshot with the direct manager's
 // current decision and converges the interface onto it.
-func (r *inboundRunner) renderAndApply(snap *panel.PeersSnapshot) error {
+func (r *inboundRunner) renderAndApply(ctx context.Context, snap *panel.PeersSnapshot) error {
+	// Resolve the hub endpoint here, not inside wireguard: a local
+	// resolver that cannot resolve the hub domain would otherwise
+	// fail the whole config apply and the tunnel would never come
+	// up (mesh.ResolveHostIP falls back to public resolvers and to
+	// the last address that worked).
+	if ip, source, rerr := mesh.ResolveHostIP(ctx, snap.Hub.Host); rerr == nil && ip != snap.Hub.Host {
+		cp := *snap
+		cp.Hub.Host = ip
+		snap = &cp
+		if source == "fallback" || source == "cache" {
+			r.d.log.Printf("inbound %s: hub %s resolved via %s to %s", r.inbound.Tag, snap.Hub.Host, source, ip)
+		}
+	} else if rerr != nil {
+		r.d.log.Printf("inbound %s: hub host unresolvable (%v); applying with the name as before", r.inbound.Tag, rerr)
+	}
 	cfg, err := mesh.RenderDirect(r.index, snap, r.d.State.PrivateKey, r.d.State.PSK, r.mgr.Decision(snap))
 	if err != nil {
 		return fmt.Errorf("render: %w", err)
@@ -834,7 +849,7 @@ func (r *inboundRunner) directTicker(ctx context.Context) {
 		}
 		r.mgr.SetLocalNetworks(direct.LocalNetworks())
 		if r.mgr.Update(snap, ages, time.Now()) {
-			if err := r.renderAndApply(snap); err != nil {
+			if err := r.renderAndApply(ctx, snap); err != nil {
 				r.d.log.Printf("inbound %s: direct re-apply: %v", r.inbound.Tag, err)
 			} else if hard := r.mgr.HardPeers(); len(hard) > 0 {
 				r.d.log.Printf("inbound %s: direct-hard peers (relay kept): %v", r.inbound.Tag, hard)
