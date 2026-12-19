@@ -48,6 +48,10 @@ type RDHost struct {
 	DeviceName   string          `json:"deviceName"`
 	Online       bool            `json:"online"`
 	Capabilities *RDCapabilities `json:"capabilities,omitempty"`
+	// LAN discovery (client-side merge): the device was heard on
+	// the local network just now. LANAddr is its LAN source IP.
+	LAN     bool   `json:"lan,omitempty"`
+	LANAddr string `json:"lanAddr,omitempty"`
 }
 
 type RDSessionView struct {

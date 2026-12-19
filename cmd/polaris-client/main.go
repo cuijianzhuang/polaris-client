@@ -22,6 +22,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/console"
 	"github.com/cuijianzhuang/polaris-client/internal/daemon"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/landisc"
 	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
@@ -56,6 +57,8 @@ func main() {
 		err = cmdLogin(os.Args[2:])
 	case "status":
 		err = cmdStatus(os.Args[2:])
+	case "lan":
+		err = cmdLAN(os.Args[2:])
 	case "daemon":
 		err = cmdDaemon(os.Args[2:])
 	case "service":
@@ -969,5 +972,36 @@ func cmdLogout(args []string) error {
 		}
 	}
 	fmt.Println("logged out (device token revoked; the key row remains on the panel)")
+	return nil
+}
+
+// cmdLAN lists the devices LAN discovery currently hears on the
+// local network (the daemon maintains lan-peers.json).
+func cmdLAN(args []string) error {
+	fs := flag.NewFlagSet("lan", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, err := store.DefaultDir(*dirF)
+	if err != nil {
+		return err
+	}
+	peers, ok := store.ReadLANPeers(dir)
+	if !ok || len(peers) == 0 {
+		fmt.Println("no LAN peers discovered (is the daemon running?)")
+		return nil
+	}
+	cutoff := time.Now().Add(-landisc.Freshness).Unix()
+	shown := 0
+	for _, p := range peers {
+		if p.LastSeen < cutoff {
+			continue
+		}
+		fmt.Printf("%s  %s (%s)  %s  seen %s ago\n", p.DeviceID, p.DeviceName, p.Username,
+			p.Addr, time.Since(time.Unix(p.LastSeen, 0)).Round(time.Second))
+		shown++
+	}
+	if shown == 0 {
+		fmt.Println("no fresh LAN peers")
+	}
 	return nil
 }

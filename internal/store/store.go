@@ -257,6 +257,52 @@ func WriteProxyStatus(dir string, st ProxyStatus) error {
 	return nil
 }
 
+// LANPeer is one device the daemon's LAN discovery currently
+// hears on the local network, persisted to lan-peers.json by the
+// daemon so the desktop app (and the CLI) can show same-LAN
+// devices without any panel round-trip.
+type LANPeer struct {
+	DeviceID    string `json:"deviceId"`
+	DeviceName  string `json:"deviceName"`
+	Username    string `json:"username"`
+	UserID      string `json:"userId"`
+	Fingerprint string `json:"fingerprint"`
+	Addr        string `json:"addr"`     // source IP of the latest announcement
+	LastSeen    int64  `json:"lastSeen"` // unix seconds, daemon clock
+}
+
+func lanPeersPath(dir string) string { return filepath.Join(dir, "lan-peers.json") }
+
+// WriteLANPeers persists the current discovery table (0644: the
+// daemon may run as root while the app reads as the user).
+func WriteLANPeers(dir string, peers []LANPeer) error {
+	if peers == nil {
+		peers = []LANPeer{}
+	}
+	raw, err := json.Marshal(peers)
+	if err != nil {
+		return err
+	}
+	p := lanPeersPath(dir)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	_ = os.Chmod(p, 0o644)
+	return nil
+}
+
+func ReadLANPeers(dir string) ([]LANPeer, bool) {
+	raw, err := os.ReadFile(lanPeersPath(dir))
+	if err != nil {
+		return nil, false
+	}
+	var peers []LANPeer
+	if json.Unmarshal(raw, &peers) != nil {
+		return nil, false
+	}
+	return peers, true
+}
+
 func ReadProxyStatus(dir string) (ProxyStatus, bool) {
 	raw, err := os.ReadFile(proxyStatusPath(dir))
 	if err != nil {

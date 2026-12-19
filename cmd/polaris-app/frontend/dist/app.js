@@ -17,7 +17,7 @@ const MOCK = {
   ],
 };
 const MOCK_HOSTS = [
-  { userId: "u1", username: "cui", deviceId: "d1", deviceName: "家中电脑", online: true },
+  { userId: "u1", username: "cui", deviceId: "d1", deviceName: "家中电脑", online: true, lan: true, lanAddr: "192.168.1.20" },
   { userId: "u1", username: "cui", deviceId: "d2", deviceName: "MacBook", online: false },
 ];
 let snap = null, settings = null, lastSync = null;
@@ -175,7 +175,7 @@ function paintHosts() {
     <div class="hostrow${selHost && selHost.deviceId === h.deviceId ? " sel" : ""}" data-host="${esc(h.deviceId)}">
       <span class="dot${h.online ? " on" : ""}"></span><span class="hic">▣</span>
       <span class="hmeta"><b>${esc(h.deviceName)}</b><small>${esc(h.username)} 的设备</small></span>
-      <span class="st">${h.online ? "在线" : "离线"}</span>
+      <span class="st">${h.online ? "在线" : "离线"}${h.lan ? ' · <span class="tag">局域网</span>' : ""}</span>
     </div>`).join("") : '<div class="empty">没有匹配的设备</div>';
   document.querySelectorAll("[data-host]").forEach((r) => r.onclick = () => {
     selHost = allHosts.find((h) => h.deviceId === r.dataset.host) || null;
@@ -192,6 +192,7 @@ function paintHostDetail() {
     <div class="dname"><b>${esc(h.deviceName)}</b><span class="tag${h.online ? "" : " gray"}">${h.online ? "在线" : "离线"}</span></div>
     <div class="kv"><span class="k">所属用户</span><span class="v">${esc(h.username)}</span></div>
     <div class="kv"><span class="k">设备 ID</span><span class="v code">${esc(h.deviceId)}</span></div>
+    ${h.lan ? `<div class="kv"><span class="k">局域网地址</span><span class="v code">${esc(h.lanAddr || "")}</span></div>` : ""}
     <div class="kv"><span class="k">连接</span><span class="v">${noEnt ? "套餐未包含远程桌面" : (h.online ? "可发起会话" : "离线不可连接")}</span></div>
     <div style="margin-top:14px"><button class="btn primary wide" id="btnConn" ${h.online && !noEnt ? "" : "disabled"}>远程控制</button></div>`;
   const b = $("btnConn");
