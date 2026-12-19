@@ -4,4 +4,5 @@ Name=Polaris Client
 Comment=Polaris unified client: mesh, proxy and remote desktop
 Exec=/usr/bin/polaris-app
 Terminal=false
+Icon=polaris-client
 Categories=Network;
