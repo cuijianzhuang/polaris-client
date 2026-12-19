@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/landisc"
 	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
 	"github.com/cuijianzhuang/polaris-client/internal/rd"
@@ -381,13 +382,67 @@ func (s *Service) client() (*panel.Client, error) {
 }
 
 func (s *Service) RDHosts() ([]panel.RDHost, error) {
-	cli, err := s.client()
-	if err != nil {
-		return nil, err
+	var hosts []panel.RDHost
+	var panelErr error
+	if cli, err := s.client(); err != nil {
+		panelErr = err
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		hosts, panelErr = cli.RDHosts(ctx)
+		cancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return cli.RDHosts(ctx)
+	hosts = mergeLANHosts(hosts, s.lanPeers())
+	if len(hosts) == 0 && panelErr != nil {
+		return nil, panelErr
+	}
+	return hosts, nil
+}
+
+// lanPeers reads the daemon's LAN discovery table, keeping only
+// entries heard within the discovery freshness window.
+func (s *Service) lanPeers() []store.LANPeer {
+	peers, ok := store.ReadLANPeers(s.Dir)
+	if !ok {
+		return nil
+	}
+	cutoff := time.Now().Add(-landisc.Freshness).Unix()
+	out := peers[:0]
+	for _, p := range peers {
+		if p.LastSeen >= cutoff {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// mergeLANHosts folds LAN discovery into the panel's host list: a
+// panel host heard on the LAN just now is online and flagged; a
+// device heard ONLY on the LAN (the panel call failed, or it is
+// not in the entitled host list) is appended so it can still be
+// found and connected by its device ID. Panel data wins every
+// field it provides.
+func mergeLANHosts(hosts []panel.RDHost, peers []store.LANPeer) []panel.RDHost {
+	if len(peers) == 0 {
+		return hosts
+	}
+	byID := map[string]int{}
+	for i, h := range hosts {
+		byID[h.DeviceID] = i
+	}
+	for _, p := range peers {
+		if i, ok := byID[p.DeviceID]; ok {
+			hosts[i].Online = true
+			hosts[i].LAN = true
+			hosts[i].LANAddr = p.Addr
+			continue
+		}
+		hosts = append(hosts, panel.RDHost{
+			UserID: p.UserID, Username: p.Username,
+			DeviceID: p.DeviceID, DeviceName: p.DeviceName,
+			Online: true, LAN: true, LANAddr: p.Addr,
+		})
+	}
+	return hosts
 }
 
 // RDConnect creates a session and tracks its status from the panel

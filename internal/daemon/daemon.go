@@ -22,6 +22,7 @@ import (
 
 	"github.com/cuijianzhuang/polaris-client/internal/direct"
 	"github.com/cuijianzhuang/polaris-client/internal/identity"
+	"github.com/cuijianzhuang/polaris-client/internal/landisc"
 	"github.com/cuijianzhuang/polaris-client/internal/mesh"
 	"github.com/cuijianzhuang/polaris-client/internal/natprobe"
 	"github.com/cuijianzhuang/polaris-client/internal/ovpn"
@@ -106,6 +107,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		go d.runOVPN(ctx)
 		go d.probeNAT(ctx)
 		go d.runRDHost(ctx)
+		go d.runLANDiscovery(ctx)
 	}
 	inbounds, err := d.Client.Inbounds(ctx)
 	if err != nil {
@@ -915,5 +917,43 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 		return false
 	case <-t.C:
 		return true
+	}
+}
+
+// runLANDiscovery announces this device on the local network and
+// records the Polaris clients it hears into lan-peers.json, which
+// the desktop app merges into its device list. Discovery is
+// independent of the panel: it runs whenever the device is
+// enrolled, even while the panel is unreachable.
+func (d *Daemon) runLANDiscovery(ctx context.Context) {
+	st := d.State
+	if st.DeviceID == "" {
+		return
+	}
+	svc := landisc.New(st.DeviceID)
+	self := landisc.Announcement{
+		DeviceID:    st.DeviceID,
+		DeviceName:  st.DeviceName,
+		Username:    st.Username,
+		UserID:      st.UserID,
+		Fingerprint: st.Fingerprint,
+		PublicKey:   st.PublicKey,
+	}
+	write := func() {
+		now := time.Now()
+		heard := svc.Peers(now)
+		out := make([]store.LANPeer, 0, len(heard))
+		for _, p := range heard {
+			out = append(out, store.LANPeer{
+				DeviceID: p.DeviceID, DeviceName: p.DeviceName,
+				Username: p.Username, UserID: p.UserID,
+				Fingerprint: p.Fingerprint, Addr: p.FromAddr,
+				LastSeen: p.LastSeen.Unix(),
+			})
+		}
+		_ = store.WriteLANPeers(d.Dir, out)
+	}
+	if err := svc.Run(ctx, self, write); err != nil && ctx.Err() == nil {
+		d.log.Printf("lan discovery: %v", err)
 	}
 }
