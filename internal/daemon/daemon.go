@@ -374,17 +374,58 @@ func (d *Daemon) runOVPN(ctx context.Context) {
 	}
 }
 
-// runRDHost is the remote-desktop host loop: it reports the
-// local posture to the panel, answers consent requests (confirm
-// mode via CLI decision files; credential modes are validated by
-// the panel at creation and auto-accepted here), and serves
-// WebRTC handshakes for accepted sessions. Inert until the user
-// creates an rd config (`polaris-client rd config`).
+// runRDHost supervises the remote-desktop host state: it keeps
+// the panel's view of this device (allowHost + consent mode) in
+// sync with rd-config.json and runs the host loop while hosting
+// is allowed. The config is re-read every 15 s and re-reported
+// on change, on failure (retry until it lands) and as a
+// 5-minute heartbeat — a single failed report at daemon start
+// (a DNS hiccup, say) must not leave the panel believing hosting
+// is off while the app shows it on.
 func (d *Daemon) runRDHost(ctx context.Context) {
-	cfg, ok := rd.LoadConfig(d.Dir)
-	if !ok {
-		return
+	var mu sync.Mutex
+	cfgNow := rd.Config{}
+	cfgFn := func() rd.Config {
+		mu.Lock()
+		defer mu.Unlock()
+		return cfgNow
 	}
+	started := false
+	reported := "" // fingerprint of the last successful report
+	var lastOK time.Time
+	failing := false
+	for ctx.Err() == nil {
+		cfg, ok := rd.LoadConfig(d.Dir)
+		mu.Lock()
+		cfgNow = cfg
+		mu.Unlock()
+		key := fmt.Sprintf("%v|%s", cfg.AllowHost, cfg.ConsentMode)
+		if (ok || reported != "") && (key != reported || time.Since(lastOK) > 5*time.Minute) {
+			if err := d.reportRDSettings(ctx, cfg); err != nil {
+				if !failing {
+					d.log.Printf("rd: report settings: %v (retrying every 15s)", err)
+				}
+				failing = true
+			} else {
+				if failing {
+					d.log.Printf("rd: settings sync recovered (allowHost=%v, consent=%s)", cfg.AllowHost, cfg.ConsentMode)
+				}
+				failing = false
+				reported = key
+				lastOK = time.Now()
+			}
+		}
+		if cfg.AllowHost && !started {
+			started = true
+			go d.rdHostLoop(ctx, cfgFn)
+		}
+		if !sleepCtx(ctx, 15*time.Second) {
+			return
+		}
+	}
+}
+
+func (d *Daemon) reportRDSettings(ctx context.Context, cfg rd.Config) error {
 	allow := cfg.AllowHost
 	mode := cfg.ConsentMode
 	_, err := d.Client.UpdateRDSettings(ctx, panel.RDSettingsUpdate{
@@ -396,9 +437,14 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 			Audio:        false,
 		},
 	})
-	if err != nil {
-		d.log.Printf("rd: report settings: %v", err)
-	}
+	return err
+}
+
+// rdHostLoop serves WebRTC handshakes for accepted sessions and
+// polls the panel inbox for session requests. cfgFn yields the
+// freshest local config so consent decisions track app changes
+// without a daemon restart.
+func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 	type acceptedInfo struct {
 		controllerDevice string
 		controllerPub    string
@@ -430,7 +476,7 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 		return
 	}
 	go host.Serve(ctx, ln)
-	d.log.Printf("rd: host loop active (allowHost=%v, consent=%s)", cfg.AllowHost, cfg.ConsentMode)
+	d.log.Printf("rd: host loop active (consent=%s)", cfgFn().ConsentMode)
 
 	var version string
 	for ctx.Err() == nil {
@@ -450,7 +496,7 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 			s := ev.Session
 			switch ev.Type {
 			case "session_request":
-				go d.rdConsent(ctx, cfg, s.ID)
+				go d.rdConsent(ctx, cfgFn(), s.ID)
 			case "session_update":
 				switch s.Status {
 				case "accepted":
@@ -485,6 +531,10 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 // session was created; confirm mode waits for the user's CLI
 // decision (default reject when the panel's 30 s window closes).
 func (d *Daemon) rdConsent(ctx context.Context, cfg rd.Config, sessionID string) {
+	if !cfg.AllowHost {
+		_ = d.Client.RDRespondSession(ctx, sessionID, false)
+		return
+	}
 	if cfg.ConsentMode == "password" || cfg.ConsentMode == "tempcode" {
 		if err := d.Client.RDRespondSession(ctx, sessionID, true); err != nil {
 			d.log.Printf("rd: auto-accept session %s: %v", sessionID, err)
