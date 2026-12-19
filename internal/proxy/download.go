@@ -61,9 +61,13 @@ func EnsureSingBox(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("no sing-box %s build for %s/%s", SingBoxVersion, runtime.GOOS, runtime.GOARCH)
 	}
 	binDir := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return "", err
 	}
+	// Repair a bin/ an older root daemon created 0700: whoever can
+	// chmod it (the daemon) restores app visibility; the app itself
+	// silently keeps the current mode when it is not the owner.
+	_ = os.Chmod(binDir, 0o755)
 	url := singBoxBaseURL + "/v" + SingBoxVersion + "/" + asset
 	hc := &http.Client{Timeout: 10 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

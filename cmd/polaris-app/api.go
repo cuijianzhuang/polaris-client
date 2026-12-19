@@ -127,6 +127,16 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return svc.Kernels(), nil
 	case "ResetSingBox":
 		return nil, svc.ResetSingBox()
+	case "InstallSingBox":
+		return nil, svc.InstallSingBox()
+	case "InstallOpenVPN":
+		return nil, svc.InstallOpenVPN()
+	case "SetProxyAllowLAN":
+		v, err := arg[bool](args, 0)
+		if err == nil {
+			err = svc.SetProxyAllowLAN(v)
+		}
+		return nil, err
 	case "Logout":
 		return nil, svc.Logout()
 	case "RDConfig":

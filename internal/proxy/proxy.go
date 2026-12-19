@@ -51,7 +51,11 @@ func FetchSubscription(ctx context.Context, url string) ([]byte, error) {
 // local mixed inbound exists on LocalPort, returning the config to
 // write to disk. A config that already defines inbounds is left
 // untouched except that the mixed inbound is appended when missing.
-func PrepareConfig(raw []byte) ([]byte, error) {
+func PrepareConfig(raw []byte) ([]byte, error) { return PrepareConfigLAN(raw, false) }
+
+// PrepareConfigLAN is PrepareConfig with the local mixed inbound
+// optionally listening on 0.0.0.0 (LAN sharing).
+func PrepareConfigLAN(raw []byte, allowLAN bool) ([]byte, error) {
 	var cfg map[string]any
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("subscription is not a sing-box JSON config: %w", err)
@@ -72,14 +76,27 @@ func PrepareConfig(raw []byte) ([]byte, error) {
 			}
 		}
 	}
+	listen := "127.0.0.1"
+	if allowLAN {
+		listen = "0.0.0.0"
+	}
 	if !hasMixed {
 		inbounds = append(inbounds, map[string]any{
 			"type":        "mixed",
 			"tag":         "polaris-in",
-			"listen":      "127.0.0.1",
+			"listen":      listen,
 			"listen_port": LocalPort,
 		})
 		cfg["inbounds"] = inbounds
+	} else if allowLAN {
+		// The subscription's own mixed inbound on our port: widen it.
+		for _, ib := range inbounds {
+			if m, ok := ib.(map[string]any); ok && m["type"] == "mixed" {
+				if lp, ok := m["listen_port"].(float64); ok && int(lp) == LocalPort {
+					m["listen"] = listen
+				}
+			}
+		}
 	}
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -236,6 +253,9 @@ type Runner struct {
 	// Exclusions lists CIDRs/IPs kept out of the proxy TUN in tun
 	// mode (mesh pools, hub and panel endpoints).
 	Exclusions func() []string
+	// AllowLAN reports whether the mixed inbound may listen on
+	// 0.0.0.0 (system-proxy mode only; TUN captures everything).
+	AllowLAN func() bool
 	// Report, when set, receives lifecycle updates: running=true
 	// once sing-box is up; running=false with the exit error when
 	// it stops (the error includes sing-box's last fatal line).
@@ -270,7 +290,8 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 		}
 		prepared, err = PrepareConfigTUN(raw, TUNOptions{Exclude: ex})
 	} else {
-		prepared, err = PrepareConfig(raw)
+		lan := r.AllowLAN != nil && r.AllowLAN()
+		prepared, err = PrepareConfigLAN(raw, lan)
 	}
 	if err != nil {
 		return err

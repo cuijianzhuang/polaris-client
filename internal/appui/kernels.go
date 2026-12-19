@@ -2,9 +2,11 @@ package appui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -95,4 +97,53 @@ func (s *Service) ResetSingBox() error {
 		return nil
 	}
 	return os.Remove(p)
+}
+
+// InstallSingBox downloads the pinned, digest-verified sing-box
+// into the state dir (the same copy the daemon would fetch on its
+// next proxy start) so the settings page's install button works
+// before the proxy is ever started.
+func (s *Service) InstallSingBox() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := proxy.EnsureSingBox(ctx, s.Dir)
+	return err
+}
+
+// InstallOpenVPN installs OpenVPN through Homebrew on macOS — the
+// one platform with a sane unattended path. Everywhere else (and
+// without brew) it explains the manual route instead of guessing.
+func (s *Service) InstallOpenVPN() error {
+	if _, err := ovpn.FindOpenVPN(s.Dir); err == nil {
+		return nil
+	}
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("请手动安装 OpenVPN 2.6+，或把 openvpn 二进制放进状态目录的 bin/")
+	}
+	brew := ""
+	for _, cand := range []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"} {
+		if _, err := os.Stat(cand); err == nil {
+			brew = cand
+			break
+		}
+	}
+	if brew == "" {
+		return fmt.Errorf("未找到 Homebrew：先装 Homebrew（brew.sh），或用其他方式安装 OpenVPN 后把二进制放进 bin/")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, brew, "install", "openvpn")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		tail := ""
+		if len(lines) > 0 {
+			tail = lines[len(lines)-1]
+		}
+		return fmt.Errorf("brew install openvpn 失败：%s", tail)
+	}
+	if _, err := ovpn.FindOpenVPN(s.Dir); err != nil {
+		return fmt.Errorf("安装完成但仍未检测到 openvpn，请重启应用再看")
+	}
+	return nil
 }
