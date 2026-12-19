@@ -109,6 +109,13 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   「桥连接未完成 / 被控端无画面数据 / 收到数据解不出」给出
   提示。查远控日志用 `grep 'rd:'`（前缀是 `rd:`，不是
   remote）；Mac 被控宿主日志在 `/tmp/polaris-rd-agent.log`。
+- **远控会话体验（参考 RustDesk）**：被控时远控页顶部横幅常显
+  「正在被控制 · 设备 ID · 已持续时长」，可一键断开（daemon
+  发布 `rd-host-sessions.json`，断开经请求文件 2 秒内生效并
+  通知面板终止会话）；主控会话顶栏常显媒体路径延迟与码率
+  （WebRTC stats）；临时验证码显示剩余有效期倒计时、有效期内
+  按钮为「刷新验证码」；设备列表显示最近连接时间
+  （`rd-recent.json` 本地记录）。
 - **macOS 被控宿主（用户会话 LaunchAgent）**：抓屏/注入不在
   root LaunchDaemon 里跑——它没有 WindowServer 连接、不是 TCC
   授权主体，avfoundation 在那里不出帧（2026-12-20 真机：

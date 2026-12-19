@@ -593,6 +593,10 @@ func (s *Service) RDHosts() ([]panel.RDHost, error) {
 		cancel()
 	}
 	hosts = mergeLANHosts(hosts, s.lanPeers())
+	recent := store.ReadRDRecent(s.Dir)
+	for i := range hosts {
+		hosts[i].LastConnectedAt = recent[hosts[i].DeviceID]
+	}
 	if len(hosts) == 0 && panelErr != nil {
 		return nil, panelErr
 	}
@@ -670,6 +674,7 @@ func (s *Service) RDConnect(hostUserID, hostDeviceID, credential string) (string
 	s.mu.Lock()
 	s.sessions[sess.ID] = sess.Status
 	s.mu.Unlock()
+	store.RecordRDRecent(s.Dir, hostDeviceID)
 	go s.watchSession(cli, sess.ID)
 	return sess.ID, nil
 }
@@ -734,6 +739,7 @@ func (s *Service) RDConnectByID(deviceID, credential string) (string, error) {
 	s.mu.Lock()
 	s.sessions[sess.ID] = sess.Status
 	s.mu.Unlock()
+	store.RecordRDRecent(s.Dir, deviceID)
 	go s.watchSession(cli, sess.ID)
 	return sess.ID, nil
 }

@@ -495,6 +495,23 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 	}
 	accepted := map[string]acceptedInfo{}
 	sessions := map[string]*rd.Session{}
+	since := map[string]int64{}
+	var mu sync.Mutex
+	// publish mirrors the live hosted sessions to
+	// rd-host-sessions.json for the app's "being controlled"
+	// banner. Caller holds mu.
+	publish := func() {
+		out := make([]store.RDHostSession, 0, len(sessions))
+		for id := range sessions {
+			out = append(out, store.RDHostSession{
+				SessionID:          id,
+				ControllerDeviceID: accepted[id].controllerDevice,
+				Since:              since[id],
+			})
+		}
+		_ = store.WriteRDHostSessions(d.Dir, out)
+	}
+	_ = store.WriteRDHostSessions(d.Dir, nil)
 	host := &rd.HostServer{
 		OurPrivateB64: d.State.PrivateKey,
 		OurDeviceID:   d.State.DeviceID,
@@ -508,6 +525,8 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 		},
 		Logf: d.log.Printf,
 		LookupPeer: func(sessionID string) (string, string, bool) {
+			mu.Lock()
+			defer mu.Unlock()
 			a, ok := accepted[sessionID]
 			if !ok {
 				return "", "", false
@@ -515,7 +534,11 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 			return a.controllerDevice, a.controllerPub, true
 		},
 		OnSession: func(sessionID string, sess *rd.Session) {
+			mu.Lock()
 			sessions[sessionID] = sess
+			since[sessionID] = time.Now().Unix()
+			publish()
+			mu.Unlock()
 			d.log.Printf("rd: session %s connected", sessionID)
 		},
 	}
@@ -526,6 +549,40 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 	}
 	go host.Serve(ctx, ln)
 	d.log.Printf("rd: host loop active (consent=%s)", cfgFn().ConsentMode)
+	// The app's "断开" on the being-controlled banner lands as a
+	// request file; the inbox long-poll can block 25 s, so poll
+	// separately and terminate promptly.
+	go func() {
+		for ctx.Err() == nil {
+			// Keep the published file fresh while a session is
+			// live; the reader treats >2 min as daemon-dead.
+			mu.Lock()
+			if len(sessions) > 0 {
+				publish()
+			}
+			mu.Unlock()
+			for _, id := range store.ListRDHostDisconnects(d.Dir) {
+				store.ClearRDHostDisconnect(d.Dir, id)
+				mu.Lock()
+				sess, ok := sessions[id]
+				delete(sessions, id)
+				delete(accepted, id)
+				delete(since, id)
+				publish()
+				mu.Unlock()
+				if ok {
+					sess.Close()
+					d.log.Printf("rd: session %s disconnected from app", id)
+				}
+				ectx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				_ = d.Client.RDEndSession(ectx, id, "disconnected by host")
+				cancel()
+			}
+			if !sleepCtx(ctx, 2*time.Second) {
+				return
+			}
+		}
+	}()
 
 	var version string
 	for ctx.Err() == nil {
@@ -549,7 +606,10 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 			case "session_update":
 				switch s.Status {
 				case "accepted":
-					if _, dup := accepted[s.ID]; !dup {
+					mu.Lock()
+					_, dup := accepted[s.ID]
+					mu.Unlock()
+					if !dup {
 						info := acceptedInfo{controllerDevice: s.ControllerDeviceID}
 						if snap, err := d.Client.Peers(ctx, s.InboundID, "", 0); err == nil {
 							info.selfAddr = snap.Self.Address
@@ -559,14 +619,22 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 								}
 							}
 						}
+						mu.Lock()
 						accepted[s.ID] = info
+						publish()
+						mu.Unlock()
 						host.TunnelIPs = []string{stripCIDR(info.selfAddr)}
 					}
 				case "ended", "rejected", "timeout", "terminated":
+					mu.Lock()
 					delete(accepted, s.ID)
-					if sess, ok := sessions[s.ID]; ok {
+					delete(since, s.ID)
+					sess, ok := sessions[s.ID]
+					delete(sessions, s.ID)
+					publish()
+					mu.Unlock()
+					if ok {
 						sess.Close()
-						delete(sessions, s.ID)
 					}
 					_ = os.Remove(rd.PendingPath(d.Dir, s.ID))
 				}

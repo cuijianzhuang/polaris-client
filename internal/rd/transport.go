@@ -87,6 +87,28 @@ func (s *Session) Close() {
 	_ = s.PC.Close()
 }
 
+// Stats returns the media path's round-trip time (ms, -1 when
+// unknown) and cumulative inbound RTP bytes, for the controller
+// status bar. Bitrate is derived by the caller from successive
+// byte counts.
+func (s *Session) Stats() (rttMs int, bytesReceived uint64) {
+	rttMs = -1
+	if s.PC == nil {
+		return rttMs, 0
+	}
+	for _, st := range s.PC.GetStats() {
+		switch v := st.(type) {
+		case webrtc.ICECandidatePairStats:
+			if v.State == webrtc.StatsICECandidatePairStateSucceeded && v.CurrentRoundTripTime > 0 {
+				rttMs = int(v.CurrentRoundTripTime * 1000)
+			}
+		case webrtc.InboundRTPStreamStats:
+			bytesReceived += v.BytesReceived
+		}
+	}
+	return rttMs, bytesReceived
+}
+
 // SendInput pushes one input event (controller side).
 func (s *Session) SendInput(ev InputEvent) error {
 	if s.Input == nil {

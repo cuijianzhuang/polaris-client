@@ -52,6 +52,9 @@ type RDHost struct {
 	// the local network just now. LANAddr is its LAN source IP.
 	LAN     bool   `json:"lan,omitempty"`
 	LANAddr string `json:"lanAddr,omitempty"`
+	// LastConnectedAt is client-side only (rd-recent.json): when
+	// this app last connected to the device, unix seconds.
+	LastConnectedAt int64 `json:"lastConnectedAt,omitempty"`
 }
 
 type RDSessionView struct {
