@@ -115,6 +115,7 @@
     <div class="view" id="view-rd">
       <div class="phead"><div><h3>远程桌面</h3><div class="sub">经组网隧道 · 面板只做同意与审计</div></div></div>
       <div class="card" id="rdNoEnt" style="display:none">当前套餐未包含远程桌面，暂不可发起或接受会话。升级套餐或联系管理员开通后即可使用。</div>
+      <div id="rdHostBanner"></div>
       <div id="reqList"></div>
       <div class="card selfcard">
         <div class="selftop"><b>本设备</b><span class="tag">本机</span><span style="flex:1"></span><span class="selfallow">允许控制本设备</span><span class="sw" id="swAllow"></span></div>
@@ -210,7 +211,7 @@
 </div>
 
 <div id="session">
-  <div class="sbar"><b id="sessTitle">远程桌面</b><span class="tag gray" id="sessStat">连接中…</span><span style="flex:1"></span><button class="btn danger" id="btnSessEnd">断开</button></div>
+  <div class="sbar"><b id="sessTitle">远程桌面</b><span class="tag gray" id="sessStat">连接中…</span><span class="tag gray mono" id="sessStats" style="display:none"></span><span style="flex:1"></span><button class="btn danger" id="btnSessEnd">断开</button></div>
   <div class="screenmock" id="sessScreen"><iframe id="viewerFrame" title="远程桌面画面" allow="autoplay" style="width:100%;height:100%;border:0;background:#000;display:block"></iframe></div>
   <div class="toolbar">
     <span class="tb" id="tbClip">发送剪贴板</span>

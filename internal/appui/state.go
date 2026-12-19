@@ -60,6 +60,11 @@ type Snapshot struct {
 	RDAccessibility   bool   `json:"rdAccessibility,omitempty"`
 	RDPermSubject     string `json:"rdPermSubject,omitempty"`
 
+	// RDHostSessions are the live hosted (being-controlled)
+	// sessions the daemon publishes; the RD page banners them
+	// with a disconnect button.
+	RDHostSessions []store.RDHostSession `json:"rdHostSessions"`
+
 	// EnrollStatus is filled in by Service (last login attempt).
 	EnrollStatus string `json:"enrollStatus,omitempty"`
 }
@@ -78,6 +83,10 @@ func LoadSnapshot(dir string) Snapshot {
 	}
 	if rs, ok := store.ReadRDSettingsStatus(dir); ok {
 		v.RDSyncError = rs.Error
+	}
+	v.RDHostSessions = store.ReadRDHostSessions(dir)
+	if v.RDHostSessions == nil {
+		v.RDHostSessions = []store.RDHostSession{}
 	}
 	if rp, ok := store.ReadRDPermissions(dir); ok {
 		v.RDPermSupported = rp.Supported

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,10 @@ type rdViewer struct {
 	srv     *http.Server
 	id      string
 	packets atomic.Int64 // host RTP packets forwarded to the page
+
+	statMu    sync.Mutex
+	statBytes uint64
+	statAt    time.Time
 }
 
 // OpenRDViewer dials the media session for an accepted panel
@@ -192,6 +197,36 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 		old.close()
 	}
 	return "http://" + ln.Addr().String() + "/", nil
+}
+
+// RDSessionStats feeds the session status bar: media-path RTT
+// (ms, -1 unknown) and inbound bitrate (kbps) derived from
+// successive byte counts. Soft-zero when no viewer is live.
+func (s *Service) RDSessionStats() map[string]any {
+	s.mu.Lock()
+	v := s.viewer
+	s.mu.Unlock()
+	if v == nil || v.sess == nil {
+		return map[string]any{"rttMs": -1, "kbps": 0}
+	}
+	rtt, bytes := v.sess.Stats()
+	now := time.Now()
+	v.statMu.Lock()
+	kbps := 0
+	if !v.statAt.IsZero() && bytes >= v.statBytes {
+		if dt := now.Sub(v.statAt).Seconds(); dt > 0 {
+			kbps = int(float64(bytes-v.statBytes) * 8 / dt / 1000)
+		}
+	}
+	v.statBytes, v.statAt = bytes, now
+	v.statMu.Unlock()
+	return map[string]any{"rttMs": rtt, "kbps": kbps}
+}
+
+// RDHostDisconnect terminates a hosted session from the app's
+// being-controlled banner, via the daemon request file.
+func (s *Service) RDHostDisconnect(sessionID string) error {
+	return store.RequestRDHostDisconnect(s.Dir, sessionID)
 }
 
 // CloseRDViewer tears down the live viewer, if any.
