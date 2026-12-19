@@ -22,18 +22,19 @@ import (
 // the account card showed 未登录 and the settings page showed a
 // dash for the panel address even on a healthy, enrolled client.
 type Snapshot struct {
-	Enrolled     bool               `json:"enrolled"`
-	Username     string             `json:"username"`
-	DeviceName   string             `json:"deviceName"`
-	PanelURL     string             `json:"panelURL"`
-	Suspended    bool               `json:"suspended"`
-	ProxyMode    string             `json:"proxyMode"`
-	ProxySet     bool               `json:"proxySet"`
-	ProxyRunning bool               `json:"proxyRunning"`
-	ProxyError   string             `json:"proxyError,omitempty"`
-	OVPN         bool               `json:"ovpn"`
-	Preferred    string             `json:"preferred"`
-	Mesh         []store.MeshStatus `json:"mesh"`
+	Enrolled      bool               `json:"enrolled"`
+	Username      string             `json:"username"`
+	DeviceName    string             `json:"deviceName"`
+	PanelURL      string             `json:"panelURL"`
+	Suspended     bool               `json:"suspended"`
+	ProxyMode     string             `json:"proxyMode"`
+	ProxySet      bool               `json:"proxySet"`
+	ProxyRunning  bool               `json:"proxyRunning"`
+	ProxyAllowLAN bool               `json:"proxyAllowLAN"`
+	ProxyError    string             `json:"proxyError,omitempty"`
+	OVPN          bool               `json:"ovpn"`
+	Preferred     string             `json:"preferred"`
+	Mesh          []store.MeshStatus `json:"mesh"`
 
 	// Plan & entitlements from the cached /wg-client/me answer
 	// (me.json). HasMe is false until the panel first answers —
@@ -70,6 +71,7 @@ func LoadSnapshot(dir string) Snapshot {
 		v.ProxyError = ps.Error
 	}
 	v.Suspended = store.Suspended(dir)
+	v.ProxyAllowLAN = store.ProxyAllowLAN(dir)
 	v.Preferred = store.PreferredInbound(dir)
 	if me, ok := store.ReadMeInfo(dir); ok {
 		v.HasMe = true

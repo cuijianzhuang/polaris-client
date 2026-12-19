@@ -87,6 +87,9 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 
 // Run blocks until ctx ends or the panel revokes the device.
 func (d *Daemon) Run(ctx context.Context) error {
+	// Heal a root-owned 0700 bin/ from older builds so the desktop
+	// app (running as the user) can see and manage the kernels.
+	_ = os.Chmod(filepath.Join(d.Dir, "bin"), 0o755)
 	if !d.State.Registered() {
 		return fmt.Errorf("not registered: run `polaris-client register` first")
 	}
@@ -163,6 +166,7 @@ func (d *Daemon) runProxy(ctx context.Context) {
 			d.log.Printf("proxy: sing-box v%s ready at %s", proxy.SingBoxVersion, bin)
 		}
 		mode := store.ProxyMode(d.Dir)
+		lan := store.ProxyAllowLAN(d.Dir)
 		subCtx, cancel := context.WithCancel(ctx)
 		if mode == "system" {
 			if err := proxy.ApplySysProxy(true); err != nil {
@@ -181,7 +185,7 @@ func (d *Daemon) runProxy(ctx context.Context) {
 				case <-subCtx.Done():
 					return
 				case <-t.C:
-					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) {
+					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) || store.ProxyAllowLAN(d.Dir) != lan {
 						cancel()
 						return
 					}
@@ -204,6 +208,7 @@ func (d *Daemon) runProxy(ctx context.Context) {
 				return raw, err
 			},
 			Mode:       func() string { return store.ProxyMode(d.Dir) },
+			AllowLAN:   func() bool { return store.ProxyAllowLAN(d.Dir) },
 			Exclusions: d.proxyExclusions,
 			Report: func(running bool, mode string, err error) {
 				d.reportProxyStatus(func(st *store.ProxyStatus) {

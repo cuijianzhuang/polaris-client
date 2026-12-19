@@ -79,8 +79,10 @@
       <div class="phead"><div><h3>代理</h3><div class="sub">sing-box · 订阅来自面板设备订阅</div></div>
         <div class="acts"><span class="seg" id="proxySeg"><button data-m="system">系统代理</button><button data-m="tun">TUN</button></span></div></div>
       <div class="card">
+        <div class="kv"><span class="k">启用代理<small>关闭后 daemon 停用 sing-box，系统代理随之取消</small></span><span class="sw" id="swProxyOn"></span></div>
         <div class="kv"><span class="k">当前模式</span><span class="v" id="proxyModeNow">—</span></div>
         <div class="kv"><span class="k">订阅状态</span><span class="v" id="proxySub">—</span></div>
+        <div class="kv"><span class="k">允许局域网连接<small>系统代理模式下监听 0.0.0.0:2080，同网段设备可借道本机</small></span><span class="sw" id="swProxyLAN"></span></div>
         <div class="kv"><span class="k">防回环</span><span class="v">TUN 模式下自动排除组网网段与节点/面板地址</span></div>
       </div>
     </div>

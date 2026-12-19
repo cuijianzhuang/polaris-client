@@ -104,6 +104,8 @@ function render() {
   document.querySelectorAll("#proxySeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === snap.proxyMode));
   $("proxyModeNow").textContent = pm;
   $("proxySub").textContent = snap.proxyError ? "启动失败：" + snap.proxyError : snap.proxySet ? "已配置（登录后自动获取）" : "未配置";
+  $("swProxyOn").className = "sw" + (!snap.suspended ? " on" : "");
+  $("swProxyLAN").className = "sw" + (snap.proxyAllowLAN ? " on" : "");
   // account
   $("acctCard").innerHTML = snap.enrolled
     ? `<div class="kv"><span class="k">用户</span><span class="v">${esc(snap.username)}</span></div>
@@ -220,6 +222,8 @@ $("umLogout").onclick = async () => {
 };
 $("btnSuspend").onclick = async () => { await call("SetSuspended", !(snap && snap.suspended)); if (!A && snap) snap.suspended = !snap.suspended; refresh(); };
 document.querySelectorAll("#proxySeg button").forEach((b) => b.onclick = async () => { await call("SetProxyMode", b.dataset.m); if (!A) MOCK.proxyMode = b.dataset.m; refresh(); });
+$("swProxyOn").onclick = async () => { const on = !$("swProxyOn").classList.contains("on"); await call("SetSuspended", !on); if (!A) MOCK.suspended = !on; refresh(); };
+$("swProxyLAN").onclick = async () => { const on = !$("swProxyLAN").classList.contains("on"); await call("SetProxyAllowLAN", on); if (!A) MOCK.proxyAllowLAN = on; refresh(); toast(on ? "已允许局域网连接，代理重启后生效" : "已关闭局域网连接"); };
 
 /* switches + segmented helpers */
 function wireSwitch(id, get, set) {
@@ -306,7 +310,26 @@ async function loadKernels() {
     { name: "OpenVPN", version: "", status: "missing", detail: "未检测到" },
   ];
   const label = { installed: "已安装", builtin: "内置", missing: "未安装" };
-  card.innerHTML = list.map((k) => `<div class="kv"><span class="k">${k.name}${k.version ? " " + k.version : ""}<small>${k.detail}</small></span><span class="v">${label[k.status] || k.status}${k.name === "sing-box" && k.status === "installed" ? ' <button class="btn" id="btnResetSingBox">重新下载</button>' : ""}</span></div>`).join("");
+  const btnFor = (k) => {
+    if (k.name === "sing-box" && k.status === "installed") return ' <button class="btn" id="btnResetSingBox">重新下载</button>';
+    if (k.name === "sing-box" && k.status === "missing") return ' <button class="btn" id="btnInstallSingBox">安装</button>';
+    if (k.name === "OpenVPN" && k.status === "missing") return ' <button class="btn" id="btnInstallOpenVPN">安装</button>';
+    if (k.name === "WireGuard") return ' <button class="btn" id="btnInstallWG">安装官方应用</button>';
+    return "";
+  };
+  card.innerHTML = list.map((k) => `<div class="kv"><span class="k">${k.name}${k.version ? " " + k.version : ""}<small>${k.detail}</small></span><span class="v">${label[k.status] || k.status}${btnFor(k)}</span></div>`).join("");
+  const wireInstall = (id, method, doneMsg) => {
+    const b = $(id);
+    if (!b) return;
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "安装中…";
+      try { const r = await call(method); toast(typeof r === "string" && r ? r : doneMsg); } catch (e) { toast(e.message || "安装失败"); }
+      loadKernels();
+    };
+  };
+  wireInstall("btnInstallSingBox", "InstallSingBox", "sing-box 已安装");
+  wireInstall("btnInstallOpenVPN", "InstallOpenVPN", "OpenVPN 已安装");
+  wireInstall("btnInstallWG", "InstallWireGuard", "");
   const b = $("btnResetSingBox");
   if (b) b.onclick = async () => {
     if (!(await appConfirm("删除已下载的 sing-box？daemon 下次启动代理时重新下载官方版本。"))) return;

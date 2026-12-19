@@ -295,6 +295,26 @@ func SetProxyMode(dir, mode string) error {
 	return os.WriteFile(ProxyModePath(dir), []byte(mode), 0o600)
 }
 
+// ProxyAllowLAN reports whether the proxy's local mixed inbound
+// may listen on 0.0.0.0 (other devices on the LAN can use this
+// machine as their proxy). Default off; presence file like Suspended.
+func ProxyAllowLAN(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "proxy-lan"))
+	return err == nil
+}
+
+func SetProxyAllowLAN(dir string, on bool) error {
+	p := filepath.Join(dir, "proxy-lan")
+	if !on {
+		err := os.Remove(p)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return os.WriteFile(p, []byte("1"), 0o644)
+}
+
 func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
 
 // OpenVPN module files: the user-supplied .ovpn profile and the

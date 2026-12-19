@@ -59,6 +59,12 @@ func (s *Service) Snapshot() Snapshot {
 	return snap
 }
 
+// SetProxyAllowLAN flips the LAN-sharing marker; the daemon
+// restarts the proxy with the new listen address.
+func (s *Service) SetProxyAllowLAN(v bool) error {
+	return store.SetProxyAllowLAN(s.Dir, v)
+}
+
 func (s *Service) SetSuspended(v bool) {
 	if v {
 		_ = os.WriteFile(store.SuspendedPath(s.Dir), []byte("1"), 0o644)
