@@ -356,7 +356,19 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 	if h.NewHost != nil {
 		source, injector = h.NewHost()
 	}
+	qc, _ := source.(QualityController)
+	qos := newQoSState()
 	sess := &Session{PC: pc, OnInput: func(ev InputEvent) {
+		switch ev.Type {
+		case "quality":
+			qos.setMode(ev.Tier, qc, h.logf)
+			return
+		case "keyframe":
+			if qc != nil {
+				qc.RequestKeyframe()
+			}
+			return
+		}
 		if injector != nil {
 			injector.Apply(ev)
 		}
@@ -413,6 +425,9 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if sampleTrack != nil {
+		if qc != nil {
+			go qos.adapt(ctx, sess, qc, h.logf)
+		}
 		srcCtx, stopSource := context.WithCancel(ctx)
 		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 			switch state {

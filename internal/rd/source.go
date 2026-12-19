@@ -20,6 +20,50 @@ type VideoSource interface {
 	Start(ctx context.Context, emit func(au []byte)) error
 }
 
+// QualityController is implemented by sources that can change
+// capture quality mid-session (ffmpeg restart with new params —
+// a brief picture pause, then a fresh IDR at the new tier).
+type QualityController interface {
+	SetQuality(tier string)
+	RequestKeyframe()
+}
+
+// Quality tiers, ordered low→high. "auto" is a controller-side
+// mode, not a tier: the host adapts between these by RTT.
+const (
+	TierSmooth   = "smooth"   // 流畅
+	TierBalanced = "balanced" // 均衡
+	TierClear    = "clear"    // 清晰
+)
+
+var tierOrder = []string{TierSmooth, TierBalanced, TierClear}
+
+type tierParams struct {
+	maxWidth int
+	fps      int
+	bitrate  string
+}
+
+func paramsForTier(tier string) tierParams {
+	switch tier {
+	case TierSmooth:
+		return tierParams{maxWidth: 1280, fps: 15, bitrate: "900k"}
+	case TierBalanced:
+		return tierParams{maxWidth: 1920, fps: 30, bitrate: "3000k"}
+	default: // clear, and the pre-QoS fixed behaviour
+		return tierParams{maxWidth: 1920, fps: 30, bitrate: "6M"}
+	}
+}
+
+func validTier(tier string) bool {
+	for _, t := range tierOrder {
+		if t == tier {
+			return true
+		}
+	}
+	return false
+}
+
 // NewScreenSource returns the host screen source for this OS, or
 // nil when the platform has none yet (the host then falls back
 // to the placeholder source). Capture is ffmpeg-backed, like the
@@ -84,21 +128,22 @@ func pickEncoder(encoders string) string {
 	return "libx264"
 }
 
-func encoderArgs(enc string) []string {
+func encoderArgs(enc, bitrate string) []string {
+	rate := []string{"-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate}
 	switch enc {
 	case "h264_nvenc":
-		return []string{"-preset", "p1", "-tune", "ll", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
+		return append([]string{"-preset", "p1", "-tune", "ll"}, rate...)
 	case "h264_qsv":
-		return []string{"-preset", "veryfast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
+		return append([]string{"-preset", "veryfast"}, rate...)
 	case "h264_amf":
-		return []string{"-usage", "ultralowlatency", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
+		return append([]string{"-usage", "ultralowlatency"}, rate...)
 	case "h264_videotoolbox":
 		// libx264's -preset/-tune are not videotoolbox options;
 		// realtime is its low-latency switch. Without -b:v it
 		// picks a very low default rate.
-		return []string{"-realtime", "1", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
+		return append([]string{"-realtime", "1"}, rate...)
 	case "libx264":
-		return []string{"-preset", "ultrafast", "-tune", "zerolatency"}
+		return append([]string{"-preset", "ultrafast", "-tune", "zerolatency"}, rate...)
 	default:
 		return nil
 	}
@@ -106,16 +151,17 @@ func encoderArgs(enc string) []string {
 
 // inputArgs builds the capture input for this OS. macOS must
 // probe which avfoundation index is the screen.
-func (s *FFmpegSource) inputArgs(ctx context.Context, bin string) ([]string, error) {
+func (s *FFmpegSource) inputArgs(ctx context.Context, bin string, fps int) ([]string, error) {
+	fr := fmt.Sprintf("%d", fps)
 	switch runtime.GOOS {
 	case "windows":
-		return []string{"-f", "gdigrab", "-framerate", "30", "-i", "desktop"}, nil
+		return []string{"-f", "gdigrab", "-framerate", fr, "-i", "desktop"}, nil
 	case "linux":
 		disp := os.Getenv("DISPLAY")
 		if disp == "" {
 			disp = ":0"
 		}
-		return []string{"-f", "x11grab", "-framerate", "30", "-i", disp}, nil
+		return []string{"-f", "x11grab", "-framerate", fr, "-i", disp}, nil
 	case "darwin":
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		out, _ := exec.CommandContext(pctx, bin, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "").CombinedOutput()
@@ -128,7 +174,7 @@ func (s *FFmpegSource) inputArgs(ctx context.Context, bin string) ([]string, err
 			return nil, fmt.Errorf("%w; avfoundation devices: %s", err, tailLines(string(out), 6))
 		}
 		s.logf("rd: avfoundation capture screen index %d", idx)
-		return []string{"-f", "avfoundation", "-framerate", "30", "-capture_cursor", "1", "-i", fmt.Sprintf("%d:none", idx)}, nil
+		return []string{"-f", "avfoundation", "-framerate", fr, "-capture_cursor", "1", "-i", fmt.Sprintf("%d:none", idx)}, nil
 	}
 	return nil, fmt.Errorf("no screen capture on %s", runtime.GOOS)
 }
@@ -154,13 +200,81 @@ func parseAVFoundationScreen(out string) (int, error) {
 }
 
 // FFmpegSource captures the host desktop with ffmpeg and emits
-// access units. One instance serves one session.
+// access units. One instance serves one session. Quality changes
+// restart ffmpeg with new parameters (brief pause, fresh IDR);
+// that is the only lever an external encoder offers, so the
+// auto-adapter moves slowly (see transport.go).
 type FFmpegSource struct {
 	Dir  string
 	Logf func(format string, args ...any)
+
+	mu             sync.Mutex
+	tier           string
+	restartPending bool
+	cancelRun      context.CancelFunc
+}
+
+// SetQuality switches tier (restarting capture); same-tier and
+// unknown tiers are no-ops.
+func (s *FFmpegSource) SetQuality(tier string) {
+	if !validTier(tier) {
+		return
+	}
+	s.mu.Lock()
+	if s.tier == tier {
+		s.mu.Unlock()
+		return
+	}
+	s.tier = tier
+	s.restartPending = true
+	cancel := s.cancelRun
+	s.mu.Unlock()
+	s.logf("rd: capture quality -> %s (restarting ffmpeg)", tier)
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// RequestKeyframe restarts capture at the current tier so the
+// decoder gets a fresh IDR (freeze recovery).
+func (s *FFmpegSource) RequestKeyframe() {
+	s.mu.Lock()
+	s.restartPending = true
+	cancel := s.cancelRun
+	s.mu.Unlock()
+	s.logf("rd: keyframe requested (restarting ffmpeg)")
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *FFmpegSource) currentTier() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tier == "" {
+		return TierClear
+	}
+	return s.tier
 }
 
 func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
+	for {
+		err := s.runOnce(ctx, emit)
+		if ctx.Err() != nil {
+			return nil
+		}
+		s.mu.Lock()
+		pending := s.restartPending
+		s.restartPending = false
+		s.mu.Unlock()
+		if pending {
+			continue
+		}
+		return err
+	}
+}
+
+func (s *FFmpegSource) runOnce(ctx context.Context, emit func(au []byte)) error {
 	bin, err := FindFFmpeg(s.Dir)
 	if err != nil {
 		// No capture kernel yet: fetch the pinned build so the
@@ -172,7 +286,9 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 		}
 		s.logf("rd: ffmpeg ready at %s", bin)
 	}
-	input, err := s.inputArgs(ctx, bin)
+	tier := s.currentTier()
+	tp := paramsForTier(tier)
+	input, err := s.inputArgs(ctx, bin, tp.fps)
 	if err != nil {
 		return err
 	}
@@ -182,10 +298,10 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	enc := pickEncoder(string(out))
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	args = append(args, input...)
-	args = append(args, "-an", "-vf", "scale=w='min(1920,iw)':h=-2", "-c:v", enc)
-	args = append(args, encoderArgs(enc)...)
-	args = append(args, "-pix_fmt", "yuv420p", "-g", "30", "-bf", "0", "-f", "h264", "pipe:1")
-	s.logf("rd: screen capture via ffmpeg (%s): %s %s", enc, bin, strings.Join(args, " "))
+	args = append(args, "-an", "-vf", fmt.Sprintf("scale=w='min(%d,iw)':h=-2", tp.maxWidth), "-c:v", enc)
+	args = append(args, encoderArgs(enc, tp.bitrate)...)
+	args = append(args, "-pix_fmt", "yuv420p", "-g", fmt.Sprintf("%d", tp.fps), "-bf", "0", "-f", "h264", "pipe:1")
+	s.logf("rd: screen capture via ffmpeg (%s, tier %s): %s %s", enc, tier, bin, strings.Join(args, " "))
 	// First-frame watchdog: avfoundation without the Screen
 	// Recording grant (or outside the GUI session) can leave
 	// ffmpeg running forever producing nothing — no error, no
@@ -194,6 +310,14 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	// controller as a concrete reason.
 	runCtx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
+	s.mu.Lock()
+	s.cancelRun = stopRun
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.cancelRun = nil
+		s.mu.Unlock()
+	}()
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	// Keep ffmpeg's stderr tail: without it a permission or
 	// device failure reads as a bare "exit status 1" in the log

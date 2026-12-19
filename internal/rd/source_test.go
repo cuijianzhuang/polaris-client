@@ -83,15 +83,15 @@ func TestParseAVFoundationScreen(t *testing.T) {
 
 func TestEncoderArgsMatchEncoder(t *testing.T) {
 	// videotoolbox must not get libx264's private options.
-	for _, a := range encoderArgs("h264_videotoolbox") {
+	for _, a := range encoderArgs("h264_videotoolbox", "6M") {
 		if a == "-preset" || a == "-tune" {
 			t.Fatalf("videotoolbox got libx264 arg %q", a)
 		}
 	}
-	if got := encoderArgs("libx264"); len(got) == 0 {
+	if got := encoderArgs("libx264", "6M"); len(got) == 0 {
 		t.Fatal("libx264 should keep its low-latency args")
 	}
-	if got := encoderArgs("something-else"); got != nil {
+	if got := encoderArgs("something-else", "6M"); got != nil {
 		t.Fatalf("unknown encoder should get no private args, got %v", got)
 	}
 }
@@ -101,5 +101,30 @@ func TestTailBufferKeepsTail(t *testing.T) {
 	_, _ = tb.Write([]byte("0123456789abcdef"))
 	if got := tb.String(); got != "89abcdef" {
 		t.Fatalf("tail = %q", got)
+	}
+}
+
+func TestQualityTiers(t *testing.T) {
+	if !validTier(TierSmooth) || !validTier(TierBalanced) || !validTier(TierClear) {
+		t.Fatal("known tiers must validate")
+	}
+	if validTier("auto") || validTier("") || validTier("ultra") {
+		t.Fatal("auto/unknown must not validate as tiers")
+	}
+	smooth, clear := paramsForTier(TierSmooth), paramsForTier(TierClear)
+	if smooth.bitrate == clear.bitrate || smooth.fps >= clear.fps || smooth.maxWidth >= clear.maxWidth {
+		t.Fatalf("smooth must be cheaper than clear: %+v vs %+v", smooth, clear)
+	}
+	// Bitrate reaches every encoder's args.
+	for _, enc := range []string{"h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox", "libx264"} {
+		found := false
+		for _, a := range encoderArgs(enc, "900k") {
+			if a == "900k" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s args missing tier bitrate", enc)
+		}
 	}
 }
