@@ -257,7 +257,9 @@ func (s *Service) RDSessionStats() map[string]any {
 // RDHostDisconnect terminates a hosted session from the app's
 // being-controlled banner, via the daemon request file.
 func (s *Service) RDHostDisconnect(sessionID string) error {
-	return store.RequestRDHostDisconnect(s.Dir, sessionID)
+	return s.cmd("rd.disconnectHost", map[string]string{"SessionID": sessionID}, func() error {
+		return store.RequestRDHostDisconnect(s.Dir, sessionID)
+	})
 }
 
 // CloseRDViewer tears down the live viewer, if any.

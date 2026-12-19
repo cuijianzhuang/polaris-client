@@ -68,29 +68,46 @@ func (s *Service) Snapshot() Snapshot {
 	return snap
 }
 
+// cmd sends a command to the daemon over its socket; when no
+// daemon answers it runs the file fallback so the change still
+// lands (the daemon picks it up on its next poll).
+func (s *Service) cmd(method string, params any, fallback func() error) error {
+	if reply, ok := store.SendCommand(s.Dir, method, params); ok {
+		if reply.OK {
+			return nil
+		}
+		return fmt.Errorf("%s", reply.Error)
+	}
+	return fallback()
+}
+
 // SetProxyAllowLAN flips the LAN-sharing marker; the daemon
 // restarts the proxy with the new listen address.
 func (s *Service) SetProxyAllowLAN(v bool) error {
-	return store.SetProxyAllowLAN(s.Dir, v)
+	return s.cmd("proxy.setAllowLAN", map[string]bool{"On": v}, func() error {
+		return store.SetProxyAllowLAN(s.Dir, v)
+	})
 }
 
 func (s *Service) SetSuspended(v bool) {
-	if v {
-		_ = os.WriteFile(store.SuspendedPath(s.Dir), []byte("1"), 0o644)
-	} else {
-		_ = os.Remove(store.SuspendedPath(s.Dir))
-	}
+	_ = s.cmd("proxy.setSuspended", map[string]bool{"On": v}, func() error {
+		return store.SetSuspended(s.Dir, v)
+	})
 }
 
 func (s *Service) SetProxyMode(mode string) error {
 	if mode != "system" && mode != "tun" {
 		return fmt.Errorf("unknown proxy mode %q", mode)
 	}
-	return store.SetProxyMode(s.Dir, mode)
+	return s.cmd("proxy.setMode", map[string]string{"Mode": mode}, func() error {
+		return store.SetProxyMode(s.Dir, mode)
+	})
 }
 
 func (s *Service) SetPreferredInbound(id string) error {
-	return store.SetPreferredInbound(s.Dir, id)
+	return s.cmd("mesh.setPreferred", map[string]string{"InboundID": id}, func() error {
+		return store.SetPreferredInbound(s.Dir, id)
+	})
 }
 
 func (s *Service) PanelURL() string {
@@ -369,7 +386,9 @@ func (s *Service) SetRDPermissions(input, clipboard, file bool) error {
 	cfg.AllowInput = &input
 	cfg.AllowClipboard = &clipboard
 	cfg.AllowFile = &file
-	return rd.SaveConfig(s.Dir, cfg)
+	return s.cmd("rd.setConfig", cfg, func() error {
+		return rd.SaveConfig(s.Dir, cfg)
+	})
 }
 
 func (s *Service) SetRDConfig(allow bool, mode string) error {
@@ -378,7 +397,9 @@ func (s *Service) SetRDConfig(allow bool, mode string) error {
 	if mode != "" {
 		cfg.ConsentMode = mode
 	}
-	return rd.SaveConfig(s.Dir, cfg)
+	return s.cmd("rd.setConfig", cfg, func() error {
+		return rd.SaveConfig(s.Dir, cfg)
+	})
 }
 
 // RDPanelSettings reads the panel's view of this device's RD
@@ -621,7 +642,11 @@ func (s *Service) ProxyRuleAdd(typ, value, action string) error {
 		}
 	}
 	rules = append(rules, store.ProxyRule{Type: typ, Value: value, Action: action})
-	return store.WriteProxyRules(s.Dir, rules)
+	if err := store.WriteProxyRules(s.Dir, rules); err != nil {
+		return err
+	}
+	_, _ = store.SendCommand(s.Dir, "proxy.rulesChanged", nil)
+	return nil
 }
 
 // ProxyRuleDelete removes the rule matching the triple.
@@ -639,7 +664,11 @@ func (s *Service) ProxyRuleDelete(typ, value, action string) error {
 	if !found {
 		return fmt.Errorf("规则不存在")
 	}
-	return store.WriteProxyRules(s.Dir, out)
+	if err := store.WriteProxyRules(s.Dir, out); err != nil {
+		return err
+	}
+	_, _ = store.SendCommand(s.Dir, "proxy.rulesChanged", nil)
+	return nil
 }
 
 func (s *Service) RDHosts() ([]panel.RDHost, error) {
@@ -882,7 +911,10 @@ func (s *Service) UpdateInfo() map[string]any {
 func (s *Service) RequestUpdate() error {
 	exe, _ := os.Executable()
 	_ = store.WriteUpdateStatus(s.Dir, store.UpdateStatus{State: "requested", At: time.Now().Unix()})
-	return store.WriteUpdateRequest(s.Dir, store.UpdateRequest{AppPath: exe, At: time.Now().Unix()})
+	req := store.UpdateRequest{AppPath: exe, At: time.Now().Unix()}
+	return s.cmd("update.request", req, func() error {
+		return store.WriteUpdateRequest(s.Dir, req)
+	})
 }
 
 // UpdateStatus reads the daemon's update progress report.
