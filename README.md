@@ -76,6 +76,12 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
   经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
+- **枢纽端点解析兜底**：组网入站的枢纽地址是域名时，daemon 在下发
+  wireguard 配置前自行解析（系统 DNS → 直查公共 DNS 223.5.5.5 /
+  119.29.29.29 / 8.8.8.8 → 上次成功的缓存 IP），配置里写 IP 字面量。
+  本地 DNS 解析不了枢纽域名时隧道照常建立（真机故障：Windows 机器
+  的运营商 DNS 对枢纽域名返回 no such host，整份配置被 wireguard
+  拒绝、隧道恒起不来）。
 - **系统 DNS 集成（macOS）**：组网入站带 DNS 时，daemon 每 15 秒把
   各入站 DNS 的并集写进主网络服务（按默认路由网卡定位服务，
   networksetup 实现），首次写入前保存原设置，挂起/退出/无 DNS 时
