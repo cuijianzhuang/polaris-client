@@ -2,6 +2,7 @@ package appui
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"os"
@@ -363,6 +364,56 @@ func (s *Service) SetRDConfig(allow bool, mode string) error {
 		cfg.ConsentMode = mode
 	}
 	return rd.SaveConfig(s.Dir, cfg)
+}
+
+// RDPanelSettings reads the panel's view of this device's RD
+// state (allowHost as the panel believes it, whether an access
+// password is set, temp-code expiry).
+func (s *Service) RDPanelSettings() (*panel.RDSettings, error) {
+	cli, err := s.client()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return cli.RDSettings(ctx)
+}
+
+// SetRDAccessPassword sets the unattended password on the panel
+// (the panel stores only a hash; nothing is kept locally).
+func (s *Service) SetRDAccessPassword(pw string) error {
+	if len(pw) < 4 {
+		return fmt.Errorf("密码至少 4 位")
+	}
+	cli, err := s.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, err = cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{AccessPassword: &pw})
+	return err
+}
+
+// SetRDTempCode generates a fresh 6-digit temporary code on the
+// panel (10 minutes) and returns it for display.
+func (s *Service) SetRDTempCode() (string, error) {
+	var b [3]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	code := fmt.Sprintf("%06d", (int(b[0])<<16|int(b[1])<<8|int(b[2]))%1000000)
+	cli, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	minutes := 10
+	if _, err := cli.UpdateRDSettings(ctx, panel.RDSettingsUpdate{TempCode: &code, TempCodeMinutes: &minutes}); err != nil {
+		return "", err
+	}
+	return code, nil
 }
 
 func (s *Service) Pending() []string { return PendingSessions(s.Dir) }

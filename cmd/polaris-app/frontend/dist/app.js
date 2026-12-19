@@ -466,12 +466,47 @@ function wireSeg(id, get, set) {
 
 /* RD settings */
 let rdCfg = { allowHost: false, consentMode: "confirm" };
+let rdPanel = null; // panel's view: {hasAccessPassword, tempCodeExpiresAt}
+let rdTempCode = "";
 async function loadRD() {
   const c = A ? await call("RDConfig") : rdCfg;
   if (c) rdCfg = c;
   $("rdStat").textContent = rdCfg.allowHost ? "本机可被控 · " + rdCfg.consentMode : "本机不可被控";
+  if (A) { const r = await call("RDPanelSettings"); rdPanel = r && r.settings ? r.settings : null; }
+  paintRDCred();
 }
-wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); loadRD(); });
+function paintRDCred() {
+  const box = $("rdCredRow");
+  if (!box) return;
+  if (rdCfg.consentMode === "password") {
+    const st = rdPanel ? (rdPanel.hasAccessPassword ? "已设置" : "尚未设置——不设密码对方无法通过校验") : "";
+    box.innerHTML = `<div class="kv"><span class="k">无人值守密码<small>${esc(st)}</small></span>
+      <span class="v" style="display:flex;gap:8px;align-items:center">
+      <input id="rdPwInput" class="txt" type="password" placeholder="设置/修改密码" autocomplete="off" style="width:170px">
+      <button class="btn small" id="btnRDPw">保存密码</button></span></div>`;
+    $("btnRDPw").onclick = async () => {
+      const pw = $("rdPwInput").value;
+      if (!pw) { toast("先输入密码"); return; }
+      if (A) { const r = await call("SetRDAccessPassword", pw); if (r === undefined) return; }
+      else if (rdPanel) rdPanel.hasAccessPassword = true;
+      toast("无人值守密码已保存到面板"); loadRD();
+    };
+  } else if (rdCfg.consentMode === "tempcode") {
+    const exp = rdPanel && rdPanel.tempCodeExpiresAt ? "有效期至 " + new Date(rdPanel.tempCodeExpiresAt).toLocaleTimeString() : "尚未生成";
+    box.innerHTML = `<div class="kv"><span class="k">临时验证码<small>${esc(exp)}</small></span>
+      <span class="v" style="display:flex;gap:8px;align-items:center">
+      ${rdTempCode ? `<b class="mono" style="font-size:18px;letter-spacing:3px">${esc(rdTempCode)}</b>` : ""}
+      <button class="btn small" id="btnRDTemp">生成新验证码</button></span></div>`;
+    $("btnRDTemp").onclick = async () => {
+      if (A) { const code = await call("SetRDTempCode"); if (!code) return; rdTempCode = code; }
+      else rdTempCode = String(Math.floor(100000 + Math.random() * 900000));
+      toast("临时验证码已生成（10 分钟内有效）"); loadRD();
+    };
+  } else {
+    box.innerHTML = "";
+  }
+}
+wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); toast(v ? "已开启，几秒内同步到面板" : "已关闭，几秒内同步到面板"); loadRD(); });
 wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => { rdCfg.consentMode = m; await call("SetRDConfig", rdCfg.allowHost, m); loadRD(); });
 
 /* account */

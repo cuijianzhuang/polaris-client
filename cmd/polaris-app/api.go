@@ -144,6 +144,18 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		return nil, svc.Logout()
 	case "RDConfig":
 		return svc.RDConfig(), nil
+	case "RDPanelSettings":
+		st, err := svc.RDPanelSettings()
+		m := map[string]any{"settings": st}
+		if err != nil {
+			m["error"] = err.Error()
+		}
+		return m, nil
+	case "SetRDAccessPassword":
+		pw, _ := arg[string](args, 0)
+		return nil, svc.SetRDAccessPassword(pw)
+	case "SetRDTempCode":
+		return svc.SetRDTempCode()
 	case "SetRDConfig":
 		a, _ := arg[bool](args, 0)
 		m, _ := arg[string](args, 1)
