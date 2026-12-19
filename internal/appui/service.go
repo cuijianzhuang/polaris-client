@@ -580,14 +580,22 @@ func mergeLANHosts(hosts []panel.RDHost, peers []store.LANPeer) []panel.RDHost {
 
 // RDConnect creates a session and tracks its status from the panel
 // inbox in the background; RDSessionStatus reads the latest state.
-func (s *Service) RDConnect(hostUserID, hostDeviceID string) (string, error) {
+// RDConnect starts a session with a known host. credential, when
+// given, is the host's unattended password OR temporary code —
+// the app offers one field for both, so the value is sent in
+// both slots; the panel validates only the one matching the
+// host's consent mode and ignores the other.
+func (s *Service) RDConnect(hostUserID, hostDeviceID, credential string) (string, error) {
 	cli, err := s.client()
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{HostUserID: hostUserID, HostDeviceID: hostDeviceID})
+	sess, err := cli.RDCreateSession(ctx, panel.RDCreateSessionRequest{
+		HostUserID: hostUserID, HostDeviceID: hostDeviceID,
+		AccessPassword: credential, TempCode: credential,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -627,14 +635,16 @@ func (s *Service) watchSession(cli *panel.Client, id string) {
 // RDConnectByID starts a session against a device ID whose
 // owner this client does not know (another user's device): the
 // panel resolves the account from the ID alone.
-func (s *Service) RDConnectByID(deviceID string) (string, error) {
+func (s *Service) RDConnectByID(deviceID, credential string) (string, error) {
 	cli, err := s.client()
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	sess, err := cli.RDConnectByID(ctx, panel.RDConnectByIDRequest{DeviceID: deviceID})
+	sess, err := cli.RDConnectByID(ctx, panel.RDConnectByIDRequest{
+		DeviceID: deviceID, AccessPassword: credential, TempCode: credential,
+	})
 	if err != nil {
 		return "", err
 	}
