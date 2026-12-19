@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/cuijianzhuang/polaris-client/internal/landisc"
 	"github.com/cuijianzhuang/polaris-client/internal/login"
 	"github.com/cuijianzhuang/polaris-client/internal/panel"
+	"github.com/cuijianzhuang/polaris-client/internal/proxy"
 	"github.com/cuijianzhuang/polaris-client/internal/rd"
 	"github.com/cuijianzhuang/polaris-client/internal/selfupdate"
 	"github.com/cuijianzhuang/polaris-client/internal/store"
@@ -418,6 +420,98 @@ func (s *Service) OVPNSave(name, content string) error {
 // OVPNDelete removes one stored profile.
 func (s *Service) OVPNDelete(name string) error {
 	return store.DeleteOVPNProfile(s.Dir, name)
+}
+
+// --- Proxy node selection & split rules ---
+
+func (s *Service) clashEndpoint() string {
+	if ps, ok := store.ReadProxyStatus(s.Dir); ok && ps.ClashAPI != "" {
+		return ps.ClashAPI
+	}
+	return proxy.DefaultClashAPI
+}
+
+// ProxyGroups lists the running sing-box's selector groups for
+// the node picker. An error means the proxy is not running (or
+// its config exposes no Clash API).
+func (s *Service) ProxyGroups() ([]proxy.ClashGroup, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return proxy.FetchGroups(ctx, s.clashEndpoint())
+}
+
+// ProxySelect switches one selector group to the named node.
+func (s *Service) ProxySelect(group, name string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return proxy.SelectNode(ctx, s.clashEndpoint(), group, name)
+}
+
+// ProxyDelay probes one node's latency via the Clash API.
+func (s *Service) ProxyDelay(name string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return proxy.NodeDelay(ctx, s.clashEndpoint(), name)
+}
+
+// ProxyRules returns the local split-routing rules.
+func (s *Service) ProxyRules() []store.ProxyRule {
+	rules := store.ReadProxyRules(s.Dir)
+	if rules == nil {
+		rules = []store.ProxyRule{}
+	}
+	return rules
+}
+
+var proxyRuleTypes = map[string]bool{
+	"domain": true, "domain-suffix": true, "domain-keyword": true, "ip-cidr": true,
+}
+
+// ProxyRuleAdd validates and appends one split rule. The daemon
+// restarts the proxy cycle on the file change, so the rule takes
+// effect within seconds.
+func (s *Service) ProxyRuleAdd(typ, value, action string) error {
+	value = strings.TrimSpace(value)
+	if !proxyRuleTypes[typ] {
+		return fmt.Errorf("未知规则类型 %q", typ)
+	}
+	if action != "proxy" && action != "direct" && action != "block" {
+		return fmt.Errorf("未知动作 %q", action)
+	}
+	if value == "" || len(value) > 253 || strings.ContainsAny(value, " \t") {
+		return fmt.Errorf("规则值不合法")
+	}
+	if typ == "ip-cidr" {
+		if _, _, err := net.ParseCIDR(value); err != nil && net.ParseIP(value) == nil {
+			return fmt.Errorf("%q 不是合法的 IP 或 CIDR", value)
+		}
+	}
+	rules := store.ReadProxyRules(s.Dir)
+	for _, r := range rules {
+		if r.Type == typ && r.Value == value && r.Action == action {
+			return fmt.Errorf("这条规则已存在")
+		}
+	}
+	rules = append(rules, store.ProxyRule{Type: typ, Value: value, Action: action})
+	return store.WriteProxyRules(s.Dir, rules)
+}
+
+// ProxyRuleDelete removes the rule matching the triple.
+func (s *Service) ProxyRuleDelete(typ, value, action string) error {
+	rules := store.ReadProxyRules(s.Dir)
+	out := rules[:0]
+	found := false
+	for _, r := range rules {
+		if r.Type == typ && r.Value == value && r.Action == action {
+			found = true
+			continue
+		}
+		out = append(out, r)
+	}
+	if !found {
+		return fmt.Errorf("规则不存在")
+	}
+	return store.WriteProxyRules(s.Dir, out)
 }
 
 func (s *Service) RDHosts() ([]panel.RDHost, error) {

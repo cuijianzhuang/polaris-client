@@ -260,6 +260,12 @@ type Runner struct {
 	// once sing-box is up; running=false with the exit error when
 	// it stops (the error includes sing-box's last fatal line).
 	Report func(running bool, mode string, err error)
+	// Rules supplies the local split-routing rules merged into
+	// every prepared config (nil = none).
+	Rules func() []UserRule
+	// ClashNotify, when set, receives the effective Clash API
+	// endpoint of each prepared config ("" when unknown).
+	ClashNotify func(endpoint string)
 }
 
 func (r *Runner) mode() string {
@@ -285,6 +291,16 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 	// 404 = sing-box refuses to start): localize them first, and
 	// prune the ones that cannot be fetched at all.
 	raw, _ = LocalizeRuleSets(ctx, raw, r.ConfigDir, r.logf)
+	// Node selection needs a known Clash API endpoint in every
+	// prepared config; local split rules merge at the same stage.
+	var clashEP string
+	raw, clashEP = EnsureClashAPI(raw, filepath.Join(r.ConfigDir, "clash-cache.db"))
+	if r.ClashNotify != nil {
+		r.ClashNotify(clashEP)
+	}
+	if r.Rules != nil {
+		raw = ApplyUserRules(raw, r.Rules(), r.logf)
+	}
 	mode := r.mode()
 	var prepared []byte
 	if mode == "tun" {

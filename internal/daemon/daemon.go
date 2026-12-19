@@ -170,6 +170,7 @@ func (d *Daemon) runProxy(ctx context.Context) {
 		}
 		mode := store.ProxyMode(d.Dir)
 		lan := store.ProxyAllowLAN(d.Dir)
+		rulesStamp := store.ProxyRulesStamp(d.Dir)
 		subCtx, cancel := context.WithCancel(ctx)
 		if mode == "system" {
 			if err := proxy.ApplySysProxy(true); err != nil {
@@ -188,13 +189,14 @@ func (d *Daemon) runProxy(ctx context.Context) {
 				case <-subCtx.Done():
 					return
 				case <-t.C:
-					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) || store.ProxyAllowLAN(d.Dir) != lan {
+					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) || store.ProxyAllowLAN(d.Dir) != lan || store.ProxyRulesStamp(d.Dir) != rulesStamp {
 						cancel()
 						return
 					}
 				}
 			}
 		}()
+		clashEP := ""
 		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf,
 			Fetch: func(ctx context.Context) ([]byte, error) {
 				raw, err := d.fetchSubscription(ctx)
@@ -210,13 +212,23 @@ func (d *Daemon) runProxy(ctx context.Context) {
 				}
 				return raw, err
 			},
-			Mode:       func() string { return store.ProxyMode(d.Dir) },
-			AllowLAN:   func() bool { return store.ProxyAllowLAN(d.Dir) },
-			Exclusions: d.proxyExclusions,
+			Mode:     func() string { return store.ProxyMode(d.Dir) },
+			AllowLAN: func() bool { return store.ProxyAllowLAN(d.Dir) },
+			Rules: func() []proxy.UserRule {
+				stored := store.ReadProxyRules(d.Dir)
+				out := make([]proxy.UserRule, 0, len(stored))
+				for _, r := range stored {
+					out = append(out, proxy.UserRule{Type: r.Type, Value: r.Value, Action: r.Action})
+				}
+				return out
+			},
+			ClashNotify: func(ep string) { clashEP = ep },
+			Exclusions:  d.proxyExclusions,
 			Report: func(running bool, mode string, err error) {
 				d.reportProxyStatus(func(st *store.ProxyStatus) {
 					st.Running = running
 					st.Mode = mode
+					st.ClashAPI = clashEP
 					if running {
 						st.Error = ""
 					} else if err != nil {

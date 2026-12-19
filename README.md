@@ -76,6 +76,14 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   `POLARIS_DEFAULT_PANEL_URL`（GitHub 仓库 Settings → Actions variables）
   经 ldflags 注入，变量未设则无此值。`status` 显示实际生效地址与来源。
 
+- **节点选择与分流规则（代理页）**：准备 sing-box 配置时自动保证
+  Clash API 可用（模板没配则注入 `127.0.0.1:19090` 并开启选择持久化，
+  模板自带则沿用其端点，生效端点写进 `proxy-status.json`），代理页
+  「节点选择」据此列出节点组、切换出口、逐节点测速；「分流规则」
+  维护本地规则表 `proxy-rules.json`（域名精确/后缀/关键字、IP 网段
+  → 走代理/直连/拦截），daemon 在准备配置时把规则合并到订阅规则
+  之前（DNS 劫持前导规则之后，目标出站不存在的规则跳过并记日志），
+  规则文件一变代理自动重启生效。
 - **枢纽端点解析兜底**：组网入站的枢纽地址是域名时，daemon 在下发
   wireguard 配置前自行解析（系统 DNS → 直查公共 DNS 223.5.5.5 /
   119.29.29.29 / 8.8.8.8 → 上次成功的缓存 IP），配置里写 IP 字面量。
