@@ -198,6 +198,18 @@ function paintHostDetail() {
   if (b) b.onclick = () => connect([h.userId, h.deviceId, h.deviceName]);
 }
 $("rdSearch").addEventListener("input", paintHosts);
+async function connectByID() {
+  const code = $("rdCodeInput").value.trim();
+  if (!code) { toast("先输入设备 ID"); return; }
+  let hosts = allHosts;
+  if (!hosts.length && A) { const r = await call("RDHosts"); hosts = (r && r.hosts) || []; }
+  const h = hosts.find((x) => (x.deviceId || "").toLowerCase() === code.toLowerCase());
+  if (!h) { toast("未找到该设备（不在你的设备列表里）"); return; }
+  if (h.online === false) { toast("该设备当前离线"); return; }
+  connect([h.userId, h.deviceId, h.name || h.username || h.deviceId]);
+}
+$("btnConnByID").onclick = connectByID;
+$("rdCodeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") connectByID(); });
 $("btnCopySelf").onclick = async () => {
   const t = $("selfCode").textContent;
   if (t && t !== "—") { try { await navigator.clipboard.writeText(t); toast("设备 ID 已复制"); } catch (e) { toast("复制失败"); } }

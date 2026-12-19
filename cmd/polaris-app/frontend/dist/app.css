@@ -189,3 +189,10 @@ body {
 .rddetail .dname { display: flex; align-items: center; gap: 8px; font-size: 15.5px; margin-bottom: 8px; }
 .rddetail .code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
 .empty { color: var(--muted); text-align: center; padding: 26px 0; font-size: 13px; }
+
+.conncard{padding:14px 18px}
+.connrow{display:flex;align-items:center;gap:12px}
+.connlab{flex:0 0 auto}
+.connlab .lab{font-size:14px;font-weight:600}
+.connlab .sub{font-size:12px;color:var(--muted)}
+.connrow .txt{flex:1}
