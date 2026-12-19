@@ -359,6 +359,16 @@ func (s *Service) RDConfig() rd.Config {
 	return cfg
 }
 
+// SetRDPermissions flips the per-session host permissions
+// (input/clipboard); the daemon picks them up within its 15 s
+// supervision cycle, including mid-session.
+func (s *Service) SetRDPermissions(input, clipboard bool) error {
+	cfg, _ := rd.LoadConfig(s.Dir)
+	cfg.AllowInput = &input
+	cfg.AllowClipboard = &clipboard
+	return rd.SaveConfig(s.Dir, cfg)
+}
+
 func (s *Service) SetRDConfig(allow bool, mode string) error {
 	cfg, _ := rd.LoadConfig(s.Dir)
 	cfg.AllowHost = allow

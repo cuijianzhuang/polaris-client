@@ -673,6 +673,9 @@ async function loadRD() {
   const c = A ? await call("RDConfig") : rdCfg;
   if (c) rdCfg = c;
   $("rdStat").textContent = rdCfg.allowHost ? "本机可被控 · " + rdCfg.consentMode : "本机不可被控";
+  $("swAllow").classList.toggle("on", !!rdCfg.allowHost);
+  $("swPermInput").classList.toggle("on", rdCfg.allowInput !== false);
+  $("swPermClip").classList.toggle("on", rdCfg.allowClipboard !== false);
   paintRDSync();
   if (A) { const r = await call("RDPanelSettings"); rdPanel = r && r.settings ? r.settings : null; }
   paintRDCred();
@@ -710,6 +713,8 @@ function paintRDCred() {
     box.innerHTML = "";
   }
 }
+wireSwitch("swPermInput", () => rdCfg.allowInput !== false, async (v) => { rdCfg.allowInput = v; await call("SetRDPermissions", v, rdCfg.allowClipboard !== false); toast(v ? "已允许键鼠控制" : "已禁用键鼠控制（对方仅可观看）"); });
+wireSwitch("swPermClip", () => rdCfg.allowClipboard !== false, async (v) => { rdCfg.allowClipboard = v; await call("SetRDPermissions", rdCfg.allowInput !== false, v); toast(v ? "已允许剪贴板同步" : "已禁用剪贴板同步"); });
 wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); toast(v ? "已开启，几秒内同步到面板" : "已关闭，几秒内同步到面板"); loadRD(); });
 wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => {
   rdCfg.consentMode = m;

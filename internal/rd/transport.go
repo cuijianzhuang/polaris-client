@@ -303,8 +303,11 @@ type HostServer struct {
 	// It takes precedence over Source/Injector.
 	NewHost   func() (VideoSource, Injector)
 	TunnelIPs []string
-	Logf      func(format string, args ...any)
-	OnSession func(sessionID string, sess *Session)
+	// Permissions, when set, gates input/clipboard per event
+	// (read live so toggling mid-session takes effect).
+	Permissions func() (input, clipboard bool)
+	Logf        func(format string, args ...any)
+	OnSession   func(sessionID string, sess *Session)
 }
 
 // Serve accepts handshakes until ctx ends.
@@ -358,7 +361,9 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 	}
 	qc, _ := source.(QualityController)
 	qos := newQoSState()
-	sess := &Session{PC: pc, OnInput: func(ev InputEvent) {
+	var blockedOnce sync.Once
+	sess := &Session{PC: pc}
+	sess.OnInput = func(ev InputEvent) {
 		switch ev.Type {
 		case "quality":
 			qos.setMode(ev.Tier, qc, h.logf)
@@ -369,10 +374,24 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 			}
 			return
 		}
+		if h.Permissions != nil {
+			input, clipboard := h.Permissions()
+			blocked := (ev.Type == "clipboard" && !clipboard) ||
+				((ev.Type == "mouse" || ev.Type == "key") && !input)
+			if blocked {
+				blockedOnce.Do(func() {
+					h.logf("rd: blocked %s event (host permission off)", ev.Type)
+					sess.sendStatus("对方已禁用" + map[string]string{
+						"clipboard": "剪贴板同步", "mouse": "键鼠控制", "key": "键鼠控制",
+					}[ev.Type] + "，仅可观看画面")
+				})
+				return
+			}
+		}
 		if injector != nil {
 			injector.Apply(ev)
 		}
-	}}
+	}
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		if dc.Label() == "input" {
 			sess.Input = dc

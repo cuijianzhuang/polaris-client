@@ -34,7 +34,15 @@ import (
 type Config struct {
 	AllowHost   bool   `json:"allowHost"`
 	ConsentMode string `json:"consentMode"` // confirm | password | tempcode (panel vocabulary mirrors these grades)
+	// Per-session permissions (RustDesk-style): nil = allowed,
+	// so existing configs keep full control. Enforced host-side
+	// in the transport dispatch, whatever the controller sends.
+	AllowInput     *bool `json:"allowInput,omitempty"`
+	AllowClipboard *bool `json:"allowClipboard,omitempty"`
 }
+
+func (c Config) InputAllowed() bool     { return c.AllowInput == nil || *c.AllowInput }
+func (c Config) ClipboardAllowed() bool { return c.AllowClipboard == nil || *c.AllowClipboard }
 
 func ConfigPath(dir string) string { return filepath.Join(dir, "rd-config.json") }
 
