@@ -163,7 +163,7 @@
 
 <div id="session">
   <div class="sbar"><b id="sessTitle">远程桌面</b><span class="tag gray" id="sessStat">连接中…</span><span style="flex:1"></span><button class="btn danger" id="btnSessEnd">断开</button></div>
-  <div class="screenmock" id="sessScreen">对方桌面画面（抓屏在真机批次接入；当前为占位视频源）</div>
+  <div class="screenmock" id="sessScreen"><iframe id="viewerFrame" title="远程桌面画面" allow="autoplay" style="width:100%;height:100%;border:0;background:#000;display:block"></iframe></div>
   <div class="toolbar">
     <span class="tb" id="tbClip">发送剪贴板</span>
     <span class="tb" id="tbKey">发送组合键</span>
@@ -175,6 +175,13 @@
 
 <div id="toast"></div>
 <script src="app.js"></script>
+<div class="modalwrap" id="promptWrap" style="display:none">
+  <div class="modal card">
+    <div class="modal-msg" id="promptMsg"></div>
+    <input class="txt" id="promptInput" type="text" style="width:100%;margin-top:8px">
+    <div class="modal-btns"><button class="btn" id="promptNo">取消</button><button class="btn primary" id="promptYes">发送</button></div>
+  </div>
+</div>
 <div class="modalwrap" id="confirmWrap" style="display:none">
   <div class="modal card">
     <div class="modal-msg" id="confirmMsg"></div>

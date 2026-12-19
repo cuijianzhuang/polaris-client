@@ -32,6 +32,7 @@ type Service struct {
 	mu       sync.Mutex
 	enroll   string // last enrollment status line
 	sessions map[string]string
+	viewer   *rdViewer
 	// portal is the in-flight in-app sign-in (e-mail code step 1
 	// keeps its cookie jar for step 2); portalKey is panelURL+email.
 	portal    *login.Portal
