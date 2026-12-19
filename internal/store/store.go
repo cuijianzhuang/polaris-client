@@ -229,6 +229,46 @@ func ReadMeshStatus(dir, inboundID string) (MeshStatus, bool) {
 	return st, true
 }
 
+// ProxyStatus is the daemon's live report about the proxy module,
+// written to proxy-status.json for the desktop app (which otherwise
+// cannot tell a panel-delivered subscription from "not configured").
+type ProxyStatus struct {
+	Configured bool   `json:"configured"`
+	Running    bool   `json:"running"`
+	Mode       string `json:"mode"`
+	Error      string `json:"error,omitempty"`
+	UpdatedAt  int64  `json:"updatedAt"`
+}
+
+func proxyStatusPath(dir string) string { return filepath.Join(dir, "proxy-status.json") }
+
+// WriteProxyStatus persists the report with app-readable
+// permissions (see WriteMeshStatus for why 0644 + chmod).
+func WriteProxyStatus(dir string, st ProxyStatus) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	p := proxyStatusPath(dir)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	_ = os.Chmod(p, 0o644)
+	return nil
+}
+
+func ReadProxyStatus(dir string) (ProxyStatus, bool) {
+	raw, err := os.ReadFile(proxyStatusPath(dir))
+	if err != nil {
+		return ProxyStatus{}, false
+	}
+	var st ProxyStatus
+	if json.Unmarshal(raw, &st) != nil {
+		return ProxyStatus{}, false
+	}
+	return st, true
+}
+
 // Proxy mode marker: "system" (PX0, default) or "tun" (PX1).
 // A marker file like the node preference, so the daemon picks
 // changes up live.

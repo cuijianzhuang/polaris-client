@@ -7,6 +7,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -209,6 +212,10 @@ type Runner struct {
 	// Exclusions lists CIDRs/IPs kept out of the proxy TUN in tun
 	// mode (mesh pools, hub and panel endpoints).
 	Exclusions func() []string
+	// Report, when set, receives lifecycle updates: running=true
+	// once sing-box is up; running=false with the exit error when
+	// it stops (the error includes sing-box's last fatal line).
+	Report func(running bool, mode string, err error)
 }
 
 func (r *Runner) mode() string {
@@ -249,17 +256,76 @@ func (r *Runner) RunOnce(ctx context.Context, subURL string) error {
 		return fmt.Errorf("write sing-box config: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, r.Bin, "run", "-c", cfgPath)
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
+	tw := &tailWriter{w: os.Stderr}
+	cmd.Stdout = tw
+	cmd.Stderr = tw
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start sing-box: %w", err)
+	}
+	if r.Report != nil {
+		r.Report(true, mode, nil)
 	}
 	if mode == "tun" {
 		r.logf("proxy: sing-box running (pid %d), TUN mode (interface polaris-proxy)", cmd.Process.Pid)
 	} else {
 		r.logf("proxy: sing-box running (pid %d), system proxy target 127.0.0.1:%d", cmd.Process.Pid, LocalPort)
 	}
-	return cmd.Wait()
+	err = cmd.Wait()
+	if r.Report != nil {
+		r.Report(false, mode, err)
+	}
+	if err != nil {
+		if line := tw.lastErrorLine(); line != "" {
+			return fmt.Errorf("%w — %s", err, line)
+		}
+	}
+	return err
+}
+
+// tailWriter forwards sing-box's output to the daemon log while
+// remembering the last few lines, so an exit error can carry the
+// child's own fatal message (e.g. an unsupported outbound type)
+// instead of a bare "exit status 1".
+type tailWriter struct {
+	w     io.Writer
+	mu    sync.Mutex
+	buf   []byte
+	lines []string
+}
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	t.buf = append(t.buf, p...)
+	for {
+		i := bytes.IndexByte(t.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(t.buf[:i]))
+		t.buf = t.buf[i+1:]
+		if line != "" {
+			t.lines = append(t.lines, line)
+			if len(t.lines) > 8 {
+				t.lines = t.lines[len(t.lines)-8:]
+			}
+		}
+	}
+	t.mu.Unlock()
+	return t.w.Write(p)
+}
+
+func (t *tailWriter) lastErrorLine() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := len(t.lines) - 1; i >= 0; i-- {
+		if strings.Contains(t.lines[i], "FATAL") || strings.Contains(t.lines[i], "ERROR") {
+			return t.lines[i]
+		}
+	}
+	if len(t.lines) > 0 {
+		return t.lines[len(t.lines)-1]
+	}
+	return ""
 }
 
 // Supervise keeps sing-box alive with backoff until ctx ends.

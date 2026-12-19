@@ -97,3 +97,25 @@ func TestSnapshotJSONContract(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotProxySetFromToken(t *testing.T) {
+	dir := t.TempDir()
+	// Panel-delivered subscription: a device token but no stored
+	// subscription URL must still read as "configured".
+	st := &store.State{PanelURL: "https://panel.example.com", DeviceToken: "tok", Username: "cui"}
+	if err := store.Save(dir, st); err != nil {
+		t.Fatal(err)
+	}
+	v := LoadSnapshot(dir)
+	if !v.ProxySet {
+		t.Fatal("ProxySet = false for a token-enrolled device")
+	}
+	// The daemon's report refines the picture with its last error.
+	if err := store.WriteProxyStatus(dir, store.ProxyStatus{Configured: true, Running: false, Error: "exit status 1 — FATAL snell"}); err != nil {
+		t.Fatal(err)
+	}
+	v = LoadSnapshot(dir)
+	if v.ProxyRunning || v.ProxyError == "" {
+		t.Fatalf("proxy status not surfaced: %+v", v)
+	}
+}

@@ -188,9 +188,34 @@ func (d *Daemon) runProxy(ctx context.Context) {
 				}
 			}
 		}()
-		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf, Fetch: d.fetchSubscription,
+		r := &proxy.Runner{Bin: bin, ConfigDir: d.Dir, Logf: d.log.Printf,
+			Fetch: func(ctx context.Context) ([]byte, error) {
+				raw, err := d.fetchSubscription(ctx)
+				if err != nil {
+					d.reportProxyStatus(func(st *store.ProxyStatus) {
+						st.Error = "订阅获取失败：" + err.Error()
+					})
+				} else {
+					d.reportProxyStatus(func(st *store.ProxyStatus) {
+						st.Configured = true
+						st.Error = ""
+					})
+				}
+				return raw, err
+			},
 			Mode:       func() string { return store.ProxyMode(d.Dir) },
 			Exclusions: d.proxyExclusions,
+			Report: func(running bool, mode string, err error) {
+				d.reportProxyStatus(func(st *store.ProxyStatus) {
+					st.Running = running
+					st.Mode = mode
+					if running {
+						st.Error = ""
+					} else if err != nil {
+						st.Error = err.Error()
+					}
+				})
+			},
 		}
 		r.Supervise(subCtx, d.State.SubURL)
 		cancel()
@@ -585,6 +610,15 @@ func resolveHostIPs(host string) []string {
 
 // fetchSubscription is the proxy module's subscription source: the
 // panel's device-token endpoint first, the pasted URL as fallback.
+// reportProxyStatus read-modify-writes the proxy status file the
+// desktop app reads (0644, see store.WriteProxyStatus).
+func (d *Daemon) reportProxyStatus(mutate func(*store.ProxyStatus)) {
+	st, _ := store.ReadProxyStatus(d.Dir)
+	mutate(&st)
+	st.UpdatedAt = time.Now().Unix()
+	_ = store.WriteProxyStatus(d.Dir, st)
+}
+
 func (d *Daemon) fetchSubscription(ctx context.Context) ([]byte, error) {
 	if d.State.Registered() {
 		raw, err := d.Client.Subscription(ctx)
