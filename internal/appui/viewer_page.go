@@ -20,6 +20,12 @@ const viewerPage = `<!doctype html>
 <script>
 const video = document.getElementById('v'), st = document.getElementById('st');
 let mouseOn = true;
+const startedAt = Date.now();
+let sawFrame = false;
+// Tell the shell the page is alive at once: the shell otherwise
+// sits on "已同意，正在建立画面…" forever when anything below
+// stalls, with no way to tell page-load from media failure.
+parent.postMessage({rdstate: 'connecting'}, '*');
 const pc = new RTCPeerConnection();
 const dc = pc.createDataChannel('input');
 pc.addTransceiver('video', {direction: 'recvonly'});
@@ -72,6 +78,16 @@ video.addEventListener('keydown', (e) => {
 (async () => {
   try {
     await pc.setLocalDescription(await pc.createOffer());
+    // Wait for ICE gathering before sending the offer (the Go
+    // side does the same): an offer sent immediately can carry
+    // zero candidates, and there is no trickle either way.
+    await Promise.race([
+      new Promise((res) => {
+        if (pc.iceGatheringState === 'complete') return res();
+        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') res(); };
+      }),
+      new Promise((res) => setTimeout(res, 3000)),
+    ]);
     const resp = await fetch('/offer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sdp: pc.localDescription.sdp})});
     if (!resp.ok) throw new Error('bridge ' + resp.status);
     const ans = await resp.json();
@@ -82,4 +98,35 @@ video.addEventListener('keydown', (e) => {
     parent.postMessage({rdstate: 'failed'}, '*');
   }
 })();
+// Watchdogs: a black viewer must explain itself. Poll the
+// bridge for the host's capture error / packet count until the
+// first frame renders; after 15 s without a frame, say so.
+const watchdog = setInterval(async () => {
+  if (video.videoWidth > 0) {
+    if (!sawFrame) { sawFrame = true; st.textContent = '已连接'; parent.postMessage({rdstate: 'connected'}, '*'); }
+    clearInterval(watchdog);
+    return;
+  }
+  let hostError = '', packets = -1;
+  try {
+    const r = await fetch('/status');
+    if (r.ok) { const j = await r.json(); hostError = j.hostError || ''; packets = j.packets; }
+  } catch (e) { /* bridge gone; connection state will say so */ }
+  if (hostError) {
+    st.textContent = hostError;
+    parent.postMessage({rdstate: 'no-frame', detail: hostError}, '*');
+    clearInterval(watchdog);
+    return;
+  }
+  if (Date.now() - startedAt > 15000) {
+    const why = pc.connectionState !== 'connected'
+      ? '画面建立超时：与本机查看器桥的连接未完成（' + pc.connectionState + '）'
+      : (packets === 0
+        ? '已连接但被控端没有画面数据：对方抓屏可能失败（查对方 daemon 日志 grep rd:）'
+        : '已收到画面数据但未能解码显示');
+    st.textContent = why;
+    parent.postMessage({rdstate: 'no-frame', detail: why}, '*');
+    clearInterval(watchdog);
+  }
+}, 2000);
 </script></body></html>`

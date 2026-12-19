@@ -394,8 +394,29 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 	reported := "" // fingerprint of the last successful report
 	var lastOK time.Time
 	failing := false
+	permLogged := ""
 	for ctx.Err() == nil {
 		cfg, ok := rd.LoadConfig(d.Dir)
+		// Probe TCC grants in this (daemon) process — it is the
+		// capture/injection subject on macOS — and publish for
+		// the app's permission guidance. Refreshes every cycle,
+		// so granting in System Settings shows up within ~15 s.
+		if supported, screen, access := rd.ProbePermissions(); supported {
+			subject, _ := os.Executable()
+			_ = store.WriteRDPermissions(d.Dir, store.RDPermissions{
+				Supported: true, ScreenRecording: screen, Accessibility: access,
+				Subject: subject, UpdatedAt: time.Now().Unix(),
+			})
+			state := fmt.Sprintf("%v/%v", screen, access)
+			if cfg.AllowHost && state != permLogged {
+				permLogged = state
+				if !screen || !access {
+					d.log.Printf("rd: macOS permissions missing (screenRecording=%v accessibility=%v) for %s — grant in System Settings > Privacy & Security (add this daemon binary, not the app)", screen, access, subject)
+				} else {
+					d.log.Printf("rd: macOS permissions ok (screenRecording + accessibility) for %s", subject)
+				}
+			}
+		}
 		mu.Lock()
 		cfgNow = cfg
 		mu.Unlock()
@@ -406,6 +427,13 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 					d.log.Printf("rd: report settings: %v (retrying every 15s)", err)
 				}
 				failing = true
+				// Surface the rejection in the app, not just the
+				// log: a 400 here (unattended mode without an
+				// access password) otherwise looks like the
+				// setting took effect while the panel disagrees.
+				_ = store.WriteRDSettingsStatus(d.Dir, store.RDSettingsStatus{
+					Error: err.Error(), UpdatedAt: time.Now().Unix(),
+				})
 			} else {
 				if failing {
 					d.log.Printf("rd: settings sync recovered (allowHost=%v, consent=%s)", cfg.AllowHost, cfg.ConsentMode)
@@ -413,6 +441,9 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 				failing = false
 				reported = key
 				lastOK = time.Now()
+				_ = store.WriteRDSettingsStatus(d.Dir, store.RDSettingsStatus{
+					UpdatedAt: time.Now().Unix(),
+				})
 			}
 		}
 		if cfg.AllowHost && !started {

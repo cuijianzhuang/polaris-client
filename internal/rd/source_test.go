@@ -80,3 +80,26 @@ func TestParseAVFoundationScreen(t *testing.T) {
 		t.Fatal("missing screen should error")
 	}
 }
+
+func TestEncoderArgsMatchEncoder(t *testing.T) {
+	// videotoolbox must not get libx264's private options.
+	for _, a := range encoderArgs("h264_videotoolbox") {
+		if a == "-preset" || a == "-tune" {
+			t.Fatalf("videotoolbox got libx264 arg %q", a)
+		}
+	}
+	if got := encoderArgs("libx264"); len(got) == 0 {
+		t.Fatal("libx264 should keep its low-latency args")
+	}
+	if got := encoderArgs("something-else"); got != nil {
+		t.Fatalf("unknown encoder should get no private args, got %v", got)
+	}
+}
+
+func TestTailBufferKeepsTail(t *testing.T) {
+	tb := &tailBuffer{max: 8}
+	_, _ = tb.Write([]byte("0123456789abcdef"))
+	if got := tb.String(); got != "89abcdef" {
+		t.Fatalf("tail = %q", got)
+	}
+}

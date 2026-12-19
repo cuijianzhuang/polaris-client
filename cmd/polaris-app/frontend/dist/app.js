@@ -132,6 +132,7 @@ async function refresh() {
   if (s) { snap = s; render(); }
   const pend = A ? await call("Pending") : (window.__mockPending || []);
   renderPending(pend || []);
+  paintRDSync();
   paintOVPN();
   paintNodes();
   paintRules();
@@ -302,7 +303,8 @@ $("btnCopySelf").onclick = async () => {
 };
 
 /* ---------- session ---------- */
-let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true;
+let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true, viewerAliveAt = 0, sessOpenedAt = 0;
+const RD_TERMINAL = {rejected: "对方已拒绝", ended: "会话已结束", expired: "会话已过期", timeout: "对方同意超时，会话已被面板关闭", terminated: "会话已被终止"};
 function viewerPost(msg) { const f = $("viewerFrame"); if (f && f.contentWindow) f.contentWindow.postMessage(msg, "*"); }
 async function connect([uid, did, name], cred) {
   const id = A ? await call("RDConnect", uid, did, cred || "") : "mock-session";
@@ -310,15 +312,26 @@ async function connect([uid, did, name], cred) {
   startSession(id, did, name);
 }
 function startSession(id, did, name) {
-  curSession = id; viewerOpen = false;
+  curSession = id; viewerOpen = false; viewerAliveAt = 0; sessOpenedAt = Date.now();
   $("sessTitle").textContent = "远程桌面 — " + name;
   $("sessStat").textContent = "等待对方同意…";
   $("session").classList.add("open");
   clearInterval(sessTimer);
   sessTimer = setInterval(async () => {
     const st = A ? await call("RDSessionStatus", id) : "active";
+    // Terminal states (incl. consent timeout) must break the
+    // black screen explicitly, even after the viewer opened:
+    // the panel may have closed the session while we still show
+    // "正在建立画面".
+    if (RD_TERMINAL[st]) {
+      clearInterval(sessTimer);
+      $("sessStat").textContent = RD_TERMINAL[st];
+      if (viewerOpen && A) await call("CloseRDViewer");
+      viewerOpen = false;
+      $("viewerFrame").src = "about:blank";
+      return;
+    }
     if (st && !viewerOpen) $("sessStat").textContent = "状态：" + st;
-    if (["rejected", "ended", "expired"].includes(st)) { clearInterval(sessTimer); return; }
     if ((st === "accepted" || st === "active") && !viewerOpen && A) {
       viewerOpen = true;
       try {
@@ -329,6 +342,12 @@ function startSession(id, did, name) {
         viewerOpen = false;
         $("sessStat").textContent = "画面建立失败：" + (e.message || e);
       }
+    }
+    // Viewer page never reported back: it did not load or its
+    // bridge negotiation stalled. Say so instead of black.
+    if (viewerOpen && !viewerAliveAt && Date.now() - sessOpenedAt > 20000) {
+      $("sessStat").textContent = "画面建立超时：查看器无响应（可断开重试；对方日志查 grep 'rd:'）";
+      viewerAliveAt = Date.now(); // warn once
     }
   }, 2000);
 }
@@ -342,7 +361,10 @@ $("btnSessEnd").onclick = async () => {
 };
 window.addEventListener("message", (e) => {
   if (e.data && e.data.rdstate) {
-    $("sessStat").textContent = {connected: "已连接", connecting: "连接中…", disconnected: "连接中断", failed: "连接失败", closed: "已断开"}[e.data.rdstate] || e.data.rdstate;
+    viewerAliveAt = Date.now();
+    $("sessStat").textContent = e.data.detail
+      || {connected: "已连接", connecting: "连接中…", disconnected: "连接中断", failed: "连接失败", closed: "已断开"}[e.data.rdstate]
+      || e.data.rdstate;
   }
 });
 $("tbClip").onclick = async () => {
@@ -537,12 +559,45 @@ function renderMesh(snap) {
 
 /* RD settings */
 let rdCfg = { allowHost: false, consentMode: "confirm" };
+// Daemon-reported sync failure (snapshot.rdSyncError): the panel
+// rejected the settings on the card, so what it shows is NOT
+// what the panel believes. Show the panel's reason verbatim.
+function paintRDSync() {
+  const row = $("rdSyncRow");
+  if (!row) return;
+  const syncErr = (snap && snap.rdSyncError) || "";
+  row.style.display = syncErr ? "" : "none";
+  if (syncErr) $("rdSyncErr").textContent = syncErr;
+  paintRDPerm();
+}
+// macOS TCC guidance: capture/injection run in the daemon, so
+// the grant target is the daemon binary path from the snapshot,
+// NOT this app. Shown only while hosting is on and a grant is
+// missing; the daemon re-probes every 15 s, so it clears itself
+// after the user grants.
+function paintRDPerm() {
+  const row = $("rdPermRow");
+  if (!row || !snap) return;
+  const missing = [];
+  if (snap.rdPermSupported && rdCfg.allowHost) {
+    if (!snap.rdScreenRecording) missing.push("屏幕录制");
+    if (!snap.rdAccessibility) missing.push("辅助功能");
+  }
+  row.style.display = missing.length ? "" : "none";
+  if (!missing.length) return;
+  $("rdPermHint").textContent = "缺" + missing.join("、") + "权限，被控画面/键鼠会被系统拦下。在系统设置里给守护进程 " + (snap.rdPermSubject || "/usr/local/bin/polaris-client") + " 授权（不是给本应用），授权后约 15 秒自动刷新。";
+  $("btnPermScreen").style.display = snap.rdScreenRecording ? "none" : "";
+  $("btnPermAccess").style.display = snap.rdAccessibility ? "none" : "";
+}
+$("btnPermScreen").onclick = async () => { if (A) await call("OpenRDSettingsPane", "screen"); };
+$("btnPermAccess").onclick = async () => { if (A) await call("OpenRDSettingsPane", "accessibility"); };
 let rdPanel = null; // panel's view: {hasAccessPassword, tempCodeExpiresAt}
 let rdTempCode = "";
 async function loadRD() {
   const c = A ? await call("RDConfig") : rdCfg;
   if (c) rdCfg = c;
   $("rdStat").textContent = rdCfg.allowHost ? "本机可被控 · " + rdCfg.consentMode : "本机不可被控";
+  paintRDSync();
   if (A) { const r = await call("RDPanelSettings"); rdPanel = r && r.settings ? r.settings : null; }
   paintRDCred();
 }
@@ -578,7 +633,17 @@ function paintRDCred() {
   }
 }
 wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); toast(v ? "已开启，几秒内同步到面板" : "已关闭，几秒内同步到面板"); loadRD(); });
-wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => { rdCfg.consentMode = m; await call("SetRDConfig", rdCfg.allowHost, m); loadRD(); });
+wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => {
+  rdCfg.consentMode = m;
+  await call("SetRDConfig", rdCfg.allowHost, m);
+  // The panel rejects unattended mode until a password exists
+  // (400, retried by the daemon) — say so now and point at the
+  // password row that just appeared, instead of failing silently.
+  if (m === "password" && rdPanel && !rdPanel.hasAccessPassword) {
+    toast("无人值守需要先设置访问密码：在下方保存密码后自动同步");
+  }
+  loadRD();
+});
 
 /* account */
 $("btnLogin").onclick = async () => {

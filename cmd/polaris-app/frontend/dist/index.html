@@ -125,6 +125,10 @@
         <div class="kv"><span class="k">同意方式<small>对方发起连接时如何确认</small></span><span class="v"><span class="seg" id="consentSeg"><button data-m="confirm">每次确认</button><button data-m="password">无人值守密码</button><button data-m="tempcode">临时验证码</button></span></span></div>
         <div id="rdCredRow"></div>
         <div class="kv"><span class="k">状态</span><span class="v" id="rdStat">—</span></div>
+        <div class="kv" id="rdSyncRow" style="display:none"><span class="k">同步失败<small>面板拒绝了上面的设置，本机与面板不一致</small></span><span class="v" id="rdSyncErr" style="color:#c0392b;max-width:60%;text-align:right;word-break:break-all"></span></div>
+        <div class="kv" id="rdPermRow" style="display:none"><span class="k">系统权限<small id="rdPermHint"></small></span><span class="v" style="display:flex;gap:8px">
+          <button class="btn small" id="btnPermScreen">屏幕录制设置</button>
+          <button class="btn small" id="btnPermAccess">辅助功能设置</button></span></div>
       </div>
       <div class="gap"></div>
       <div class="card conncard">

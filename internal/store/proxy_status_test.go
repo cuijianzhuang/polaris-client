@@ -26,3 +26,18 @@ func TestProxyStatusRoundTrip(t *testing.T) {
 		t.Fatalf("mode = %v, want 0644 (read by the app as another user)", fi.Mode().Perm())
 	}
 }
+
+func TestRDSettingsStatusRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := ReadRDSettingsStatus(dir); ok {
+		t.Fatal("absent status should report not-ok")
+	}
+	want := RDSettingsStatus{Error: "400 无人值守模式需要先设置访问密码", UpdatedAt: 7}
+	if err := WriteRDSettingsStatus(dir, want); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ReadRDSettingsStatus(dir)
+	if !ok || got != want {
+		t.Fatalf("round trip = %+v ok=%v", got, ok)
+	}
+}

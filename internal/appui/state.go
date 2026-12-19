@@ -48,6 +48,17 @@ type Snapshot struct {
 	PlanTotal        int64  `json:"planTotal"` // 0 = unlimited
 	AccountExpiresAt int64  `json:"accountExpiresAt"`
 	RDEntitled       bool   `json:"rdEntitled"`
+	// RDSyncError is the daemon's last failed RD-settings sync to
+	// the panel (rd-settings-status.json), "" when the last sync
+	// landed. The RD page shows it verbatim.
+	RDSyncError string `json:"rdSyncError,omitempty"`
+	// macOS TCC state probed by the daemon (the capture subject),
+	// from rd-permissions.json. RDPermSubject is the binary path
+	// to authorize — not this app.
+	RDPermSupported   bool   `json:"rdPermSupported,omitempty"`
+	RDScreenRecording bool   `json:"rdScreenRecording,omitempty"`
+	RDAccessibility   bool   `json:"rdAccessibility,omitempty"`
+	RDPermSubject     string `json:"rdPermSubject,omitempty"`
 
 	// EnrollStatus is filled in by Service (last login attempt).
 	EnrollStatus string `json:"enrollStatus,omitempty"`
@@ -64,6 +75,15 @@ func LoadSnapshot(dir string) Snapshot {
 		// The subscription normally arrives via the panel with the
 		// device token — a stored URL is only the fallback source.
 		v.ProxySet = st.SubURL != "" || st.DeviceToken != ""
+	}
+	if rs, ok := store.ReadRDSettingsStatus(dir); ok {
+		v.RDSyncError = rs.Error
+	}
+	if rp, ok := store.ReadRDPermissions(dir); ok {
+		v.RDPermSupported = rp.Supported
+		v.RDScreenRecording = rp.ScreenRecording
+		v.RDAccessibility = rp.Accessibility
+		v.RDPermSubject = rp.Subject
 	}
 	if ps, ok := store.ReadProxyStatus(dir); ok {
 		// The daemon's own report is authoritative when present.

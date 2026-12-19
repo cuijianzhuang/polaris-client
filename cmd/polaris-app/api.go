@@ -239,6 +239,9 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 	case "CloseRDViewer":
 		svc.CloseRDViewer()
 		return nil, nil
+	case "OpenRDSettingsPane":
+		pane, _ := arg[string](args, 0)
+		return nil, svc.OpenRDSettingsPane(pane)
 	case "RDSessionStatus":
 		id, _ := arg[string](args, 0)
 		return svc.RDSessionStatus(id), nil

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,43 @@ type Session struct {
 	Packets atomic.Int64
 	OnInput func(ev InputEvent)
 	closed  atomic.Bool
+
+	mu        sync.Mutex
+	hostError string // last StatusEvent error from the host (controller side)
+}
+
+// HostError returns the capture/host failure the peer reported
+// over the data channel, "" when none. The viewer polls this so
+// a dead capture source surfaces as text instead of black.
+func (s *Session) HostError() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostError
+}
+
+func (s *Session) setHostError(msg string) {
+	s.mu.Lock()
+	s.hostError = msg
+	s.mu.Unlock()
+}
+
+// sendStatus pushes a StatusEvent to the controller, retrying
+// briefly while the data channel finishes opening.
+func (s *Session) sendStatus(msg string) {
+	raw, err := json.Marshal(StatusEvent{Type: "status", Error: msg})
+	if err != nil {
+		return
+	}
+	go func() {
+		for i := 0; i < 10; i++ {
+			if s.Input != nil && s.Input.ReadyState() == webrtc.DataChannelStateOpen {
+				if s.Input.SendText(string(raw)) == nil {
+					return
+				}
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}()
 }
 
 func (s *Session) Close() {
@@ -96,9 +134,10 @@ func (s *Session) wireDataChannel(dc *webrtc.DataChannel) {
 
 func (s *Session) waitConnected(ctx context.Context) error {
 	done := make(chan struct{})
+	var once sync.Once
 	s.PC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateConnected {
-			close(done)
+			once.Do(func() { close(done) })
 		}
 	})
 	select {
@@ -134,6 +173,12 @@ func DialSessionWithTrack(ctx context.Context, hostAddr, sessionID, ourDeviceID,
 		return nil, err
 	}
 	sess.Input = dc
+	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		var st StatusEvent
+		if json.Unmarshal(msg.Data, &st) == nil && st.Type == "status" {
+			sess.setHostError(st.Error)
+		}
+	})
 	// A video transceiver so the host's screen track has a home.
 	if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
 		return nil, err
@@ -343,6 +388,10 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 				_ = sampleTrack.WriteSample(media.Sample{Data: au, Duration: d})
 			}); err != nil {
 				h.logf("rd: screen source stopped: %v", err)
+				// Tell the controller why its viewer is black;
+				// without this the session looks connected and
+				// healthy while carrying no picture at all.
+				sess.sendStatus("被控端抓屏失败：" + err.Error())
 			}
 		}()
 	} else {
