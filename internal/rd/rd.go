@@ -39,10 +39,12 @@ type Config struct {
 	// in the transport dispatch, whatever the controller sends.
 	AllowInput     *bool `json:"allowInput,omitempty"`
 	AllowClipboard *bool `json:"allowClipboard,omitempty"`
+	AllowFile      *bool `json:"allowFile,omitempty"`
 }
 
 func (c Config) InputAllowed() bool     { return c.AllowInput == nil || *c.AllowInput }
 func (c Config) ClipboardAllowed() bool { return c.AllowClipboard == nil || *c.AllowClipboard }
+func (c Config) FileAllowed() bool      { return c.AllowFile == nil || *c.AllowFile }
 
 func ConfigPath(dir string) string { return filepath.Join(dir, "rd-config.json") }
 

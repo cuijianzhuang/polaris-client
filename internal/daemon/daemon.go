@@ -44,7 +44,7 @@ type Daemon struct {
 	Version string
 	log     *log.Logger
 	hub     *statusHub
-	rdPerms atomic.Value // [2]bool{input, clipboard}, refreshed by runRDHost
+	rdPerms atomic.Value // [3]bool{input, clipboard, file}, refreshed by runRDHost
 	nat     atomic.Value // string: cone | symmetric | unknown
 }
 
@@ -403,7 +403,7 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 	var agentEnsured time.Time
 	for ctx.Err() == nil {
 		cfg, ok := rd.LoadConfig(d.Dir)
-		d.rdPerms.Store([2]bool{cfg.InputAllowed(), cfg.ClipboardAllowed()})
+		d.rdPerms.Store([3]bool{cfg.InputAllowed(), cfg.ClipboardAllowed(), cfg.FileAllowed()})
 		// macOS: capture/injection live in the user-session
 		// host agent (the root daemon has no WindowServer
 		// connection), and the agent probes/publishes its own
@@ -533,12 +533,18 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 			return rd.NewScreenSource(d.Dir, d.log.Printf), rd.NewInjector(d.log.Printf)
 		},
 		Logf: d.log.Printf,
-		Permissions: func() (bool, bool) {
+		Permissions: func() (bool, bool, bool) {
 			if v := d.rdPerms.Load(); v != nil {
-				p := v.([2]bool)
-				return p[0], p[1]
+				p := v.([3]bool)
+				return p[0], p[1], p[2]
 			}
-			return true, true
+			return true, true, true
+		},
+		FileDir: filepath.Join(d.Dir, "downloads"),
+		OnFileReceived: func(path string, size int64) {
+			_ = store.AppendReceivedFile(d.Dir, store.ReceivedFile{
+				Path: path, Size: size, At: time.Now().Unix(),
+			})
 		},
 		LookupPeer: func(sessionID string) (string, string, bool) {
 			mu.Lock()

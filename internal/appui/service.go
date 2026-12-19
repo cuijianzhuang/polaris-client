@@ -35,10 +35,12 @@ type Service struct {
 	// always wins (see PanelURL).
 	DefaultPanelURL string
 
-	mu       sync.Mutex
-	enroll   string // last enrollment status line
-	sessions map[string]string
-	viewer   *rdViewer
+	mu        sync.Mutex
+	enroll    string // last enrollment status line
+	sessions  map[string]string
+	viewer    *rdViewer
+	fileMu    sync.Mutex
+	fileState fileTransferState
 	// portal is the in-flight in-app sign-in (e-mail code step 1
 	// keeps its cookie jar for step 2); portalKey is panelURL+email.
 	portal    *login.Portal
@@ -362,10 +364,11 @@ func (s *Service) RDConfig() rd.Config {
 // SetRDPermissions flips the per-session host permissions
 // (input/clipboard); the daemon picks them up within its 15 s
 // supervision cycle, including mid-session.
-func (s *Service) SetRDPermissions(input, clipboard bool) error {
+func (s *Service) SetRDPermissions(input, clipboard, file bool) error {
 	cfg, _ := rd.LoadConfig(s.Dir)
 	cfg.AllowInput = &input
 	cfg.AllowClipboard = &clipboard
+	cfg.AllowFile = &file
 	return rd.SaveConfig(s.Dir, cfg)
 }
 

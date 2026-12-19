@@ -456,6 +456,25 @@ document.querySelectorAll("#qualitySeg button").forEach((b) => b.onclick = () =>
   viewerPost({rdinput: {type: "quality", tier: b.dataset.q}});
   toast("画质：" + b.textContent + (b.dataset.q === "auto" ? "（按延迟自动调整）" : ""));
 });
+$("tbFile").onclick = async () => {
+  const r = await call("RDFilePickSend");
+  if (!r || r.cancelled) return;
+  toast("开始发送文件…");
+  const el = $("fileProg"); el.style.display = "";
+  const timer = setInterval(async () => {
+    const st = await call("RDFileStatus");
+    if (!st) { clearInterval(timer); return; }
+    if (st.state === "sending") {
+      const pct = st.total ? Math.floor(st.sent * 100 / st.total) : 0;
+      el.textContent = st.name + " " + pct + "%";
+    } else {
+      clearInterval(timer);
+      el.textContent = st.state === "done" ? st.name + " 已送达" : "发送失败：" + (st.error || "");
+      toast(el.textContent);
+      setTimeout(() => { el.style.display = "none"; }, 6000);
+    }
+  }, 500);
+};
 $("tbMouse").onclick = () => {
   mouseOn = !mouseOn;
   $("tbMouse").classList.toggle("off", !mouseOn);
@@ -676,9 +695,23 @@ async function loadRD() {
   $("swAllow").classList.toggle("on", !!rdCfg.allowHost);
   $("swPermInput").classList.toggle("on", rdCfg.allowInput !== false);
   $("swPermClip").classList.toggle("on", rdCfg.allowClipboard !== false);
+  $("swPermFile").classList.toggle("on", rdCfg.allowFile !== false);
   paintRDSync();
   if (A) { const r = await call("RDPanelSettings"); rdPanel = r && r.settings ? r.settings : null; }
   paintRDCred();
+  paintReceived();
+}
+async function paintReceived() {
+  const list = A ? await call("RDReceivedFiles") : [];
+  const card = $("recvCard");
+  if (!card) return;
+  if (!list || !list.length) { card.style.display = "none"; return; }
+  card.style.display = "";
+  $("recvList").innerHTML = list.slice(0, 8).map((f) => {
+    const name = f.path.split(/[\\/]/).pop();
+    const kb = f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(f.size / 1024)) + " KB";
+    return `<div class="kv"><span class="k">${esc(name)}</span><span class="v muted">${kb} · ${new Date(f.at * 1000).toLocaleString()}</span></div>`;
+  }).join("");
 }
 function paintRDCred() {
   const box = $("rdCredRow");
@@ -713,8 +746,9 @@ function paintRDCred() {
     box.innerHTML = "";
   }
 }
-wireSwitch("swPermInput", () => rdCfg.allowInput !== false, async (v) => { rdCfg.allowInput = v; await call("SetRDPermissions", v, rdCfg.allowClipboard !== false); toast(v ? "已允许键鼠控制" : "已禁用键鼠控制（对方仅可观看）"); });
-wireSwitch("swPermClip", () => rdCfg.allowClipboard !== false, async (v) => { rdCfg.allowClipboard = v; await call("SetRDPermissions", rdCfg.allowInput !== false, v); toast(v ? "已允许剪贴板同步" : "已禁用剪贴板同步"); });
+wireSwitch("swPermInput", () => rdCfg.allowInput !== false, async (v) => { rdCfg.allowInput = v; await call("SetRDPermissions", v, rdCfg.allowClipboard !== false, rdCfg.allowFile !== false); toast(v ? "已允许键鼠控制" : "已禁用键鼠控制（对方仅可观看）"); });
+wireSwitch("swPermClip", () => rdCfg.allowClipboard !== false, async (v) => { rdCfg.allowClipboard = v; await call("SetRDPermissions", rdCfg.allowInput !== false, v, rdCfg.allowFile !== false); toast(v ? "已允许剪贴板同步" : "已禁用剪贴板同步"); });
+wireSwitch("swPermFile", () => rdCfg.allowFile !== false, async (v) => { rdCfg.allowFile = v; await call("SetRDPermissions", rdCfg.allowInput !== false, rdCfg.allowClipboard !== false, v); toast(v ? "已允许文件传输" : "已禁用文件传输"); });
 wireSwitch("swAllow", () => rdCfg.allowHost, async (v) => { rdCfg.allowHost = v; await call("SetRDConfig", v, rdCfg.consentMode); toast(v ? "已开启，几秒内同步到面板" : "已关闭，几秒内同步到面板"); loadRD(); });
 wireSeg("consentSeg", () => rdCfg.consentMode, async (m) => {
   rdCfg.consentMode = m;
