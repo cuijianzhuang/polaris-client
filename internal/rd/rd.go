@@ -151,6 +151,7 @@ type InputEvent struct {
 type StatusEvent struct {
 	Type     string    `json:"type"` // always "status"
 	Error    string    `json:"error,omitempty"`
+	Clear    bool      `json:"clear,omitempty"` // clear a previous error notice
 	Displays []Display `json:"displays,omitempty"`
 }
 
