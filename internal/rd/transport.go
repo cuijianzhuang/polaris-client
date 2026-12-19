@@ -37,8 +37,9 @@ type Session struct {
 	OnInput func(ev InputEvent)
 	closed  atomic.Bool
 
-	mu        sync.Mutex
-	hostError string // last StatusEvent error from the host (controller side)
+	mu         sync.Mutex
+	hostError  string // last StatusEvent error from the host (controller side)
+	lastStatus string // last status we owe the controller (host side)
 }
 
 // HostError returns the capture/host failure the peer reported
@@ -59,18 +60,22 @@ func (s *Session) setHostError(msg string) {
 // sendStatus pushes a StatusEvent to the controller, retrying
 // briefly while the data channel finishes opening.
 func (s *Session) sendStatus(msg string) {
-	raw, err := json.Marshal(StatusEvent{Type: "status", Error: msg})
-	if err != nil {
-		return
-	}
+	// Remember it: capture can fail before the data channel
+	// opens (ffmpeg missing, agent down), and a status dropped
+	// then leaves the controller with only the generic no-frame
+	// hint. wireDataChannel re-sends on open.
+	s.mu.Lock()
+	s.lastStatus = msg
+	s.mu.Unlock()
 	go func() {
-		for i := 0; i < 10; i++ {
+		for i := 0; i < 30; i++ {
 			if s.Input != nil && s.Input.ReadyState() == webrtc.DataChannelStateOpen {
+				raw, _ := json.Marshal(StatusEvent{Type: "status", Error: msg})
 				if s.Input.SendText(string(raw)) == nil {
 					return
 				}
 			}
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(time.Second)
 		}
 	}()
 }
@@ -124,6 +129,15 @@ func waitGathered(ctx context.Context, pc *webrtc.PeerConnection) (string, error
 }
 
 func (s *Session) wireDataChannel(dc *webrtc.DataChannel) {
+	dc.OnOpen(func() {
+		s.mu.Lock()
+		msg := s.lastStatus
+		s.mu.Unlock()
+		if msg != "" {
+			raw, _ := json.Marshal(StatusEvent{Type: "status", Error: msg})
+			_ = dc.SendText(string(raw))
+		}
+	})
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var ev InputEvent
 		if err := json.Unmarshal(msg.Data, &ev); err == nil && s.OnInput != nil {
@@ -262,9 +276,13 @@ type HostServer struct {
 	LookupPeer    func(sessionID string) (controllerDeviceID, controllerPublicB64 string, ok bool)
 	Injector      Injector
 	Source        VideoSource // nil = placeholder video (tests, unsupported hosts)
-	TunnelIPs     []string
-	Logf          func(format string, args ...any)
-	OnSession     func(sessionID string, sess *Session)
+	// NewHost, when set, builds a fresh paired source+injector
+	// per session (macOS: one user-session agent connection).
+	// It takes precedence over Source/Injector.
+	NewHost   func() (VideoSource, Injector)
+	TunnelIPs []string
+	Logf      func(format string, args ...any)
+	OnSession func(sessionID string, sess *Session)
 }
 
 // Serve accepts handshakes until ctx ends.
@@ -312,9 +330,13 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
+	source, injector := h.Source, h.Injector
+	if h.NewHost != nil {
+		source, injector = h.NewHost()
+	}
 	sess := &Session{PC: pc, OnInput: func(ev InputEvent) {
-		if h.Injector != nil {
-			h.Injector.Apply(ev)
+		if injector != nil {
+			injector.Apply(ev)
 		}
 	}}
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
@@ -329,7 +351,7 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 	// exercised end to end.
 	var sampleTrack *webrtc.TrackLocalStaticSample
 	var rtpTrack *webrtc.TrackLocalStaticRTP
-	if h.Source != nil {
+	if source != nil {
 		sampleTrack, err = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "screen", "polaris-rd")
 		if err != nil {
 			return
@@ -378,7 +400,7 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		})
 		go func() {
 			last := time.Now()
-			if err := h.Source.Start(srcCtx, func(au []byte) {
+			if err := source.Start(srcCtx, func(au []byte) {
 				now := time.Now()
 				d := now.Sub(last)
 				last = now

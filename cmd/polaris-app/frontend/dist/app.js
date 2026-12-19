@@ -570,9 +570,9 @@ function paintRDSync() {
   if (syncErr) $("rdSyncErr").textContent = syncErr;
   paintRDPerm();
 }
-// macOS TCC guidance: capture/injection run in the daemon, so
-// the grant target is the daemon binary path from the snapshot,
-// NOT this app. Shown only while hosting is on and a grant is
+// macOS TCC guidance: capture/injection run in the user-session
+// host agent, so the grant target is that binary path from the
+// snapshot, NOT this app. Shown only while hosting is on and a grant is
 // missing; the daemon re-probes every 15 s, so it clears itself
 // after the user grants.
 function paintRDPerm() {
@@ -585,7 +585,7 @@ function paintRDPerm() {
   }
   row.style.display = missing.length ? "" : "none";
   if (!missing.length) return;
-  $("rdPermHint").textContent = "缺" + missing.join("、") + "权限，被控画面/键鼠会被系统拦下。在系统设置里给守护进程 " + (snap.rdPermSubject || "/usr/local/bin/polaris-client") + " 授权（不是给本应用），授权后约 15 秒自动刷新。";
+  $("rdPermHint").textContent = "缺" + missing.join("、") + "权限，被控画面/键鼠会被系统拦下。在系统设置里给被控宿主进程 " + (snap.rdPermSubject || "/usr/local/bin/polaris-client") + " 授权（用户会话 LaunchAgent，不是给本应用），授权后约 15 秒自动刷新。";
   $("btnPermScreen").style.display = snap.rdScreenRecording ? "none" : "";
   $("btnPermAccess").style.display = snap.rdAccessibility ? "none" : "";
 }

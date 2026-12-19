@@ -87,6 +87,8 @@ func main() {
 		err = cmdUI(os.Args[2:])
 	case "rd":
 		err = cmdRD(os.Args[2:])
+	case "rd-agent":
+		err = cmdRDAgent(os.Args[2:])
 	case "version":
 		fmt.Printf("polaris-client %s (F0+C1 mesh relay, PX0 proxy)\n", version)
 	default:
@@ -118,6 +120,7 @@ commands:
   ovpn        OpenVPN access: set-profile <file> | list | use <name> | remove [name] | set-auth | status
   ui          open the local web console (loopback only)
   rd          remote desktop: config | hosts | connect | respond | sessions
+  rd-agent    macOS user-session host agent (capture+inject; run by LaunchAgent)
   node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
@@ -1132,4 +1135,45 @@ func cmdLAN(args []string) error {
 		fmt.Println("no fresh LAN peers")
 	}
 	return nil
+}
+
+// cmdRDAgent runs the macOS user-session host agent: capture and
+// injection inside the console user's GUI session, serving the
+// root daemon over a unix socket (see internal/rd/agent.go). The
+// LaunchAgent plist starts it at login; it also publishes its own
+// TCC probe for the app's permission guidance — it, not the root
+// daemon and not the desktop app, is the grant subject.
+func cmdRDAgent(args []string) error {
+	fs := flag.NewFlagSet("rd-agent", flag.ExitOnError)
+	dirF := dirFlag(fs)
+	_ = fs.Parse(args)
+	dir, err := store.DefaultDir(*dirF)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	permLogged := ""
+	return rd.RunAgent(ctx, rd.AgentOptions{
+		Dir:  dir,
+		Logf: log.Printf,
+		OnPermissions: func(supported, screen, access bool, subject string) {
+			if !supported {
+				return
+			}
+			_ = store.WriteRDPermissions(dir, store.RDPermissions{
+				Supported: true, ScreenRecording: screen, Accessibility: access,
+				Subject: subject, UpdatedAt: time.Now().Unix(),
+			})
+			state := fmt.Sprintf("%v/%v", screen, access)
+			if state != permLogged {
+				permLogged = state
+				if !screen || !access {
+					log.Printf("rd: macOS permissions missing (screenRecording=%v accessibility=%v) for %s — grant in System Settings > Privacy & Security (add this host-agent binary, not the app)", screen, access, subject)
+				} else {
+					log.Printf("rd: macOS permissions ok (screenRecording + accessibility) for %s", subject)
+				}
+			}
+		},
+	})
 }

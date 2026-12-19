@@ -102,9 +102,25 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   查看器显式报原因并退出黑屏，不再无限停在「正在建立画面」。
   被控端抓屏失败（ffmpeg 缺失、屏幕录制权限、编码器退出）经数据
   通道把原因回传主控并显示在画面上，ffmpeg 的 stderr 尾巴一并
-  进日志与回传文本；查看器 15 秒无帧会区分「桥连接未完成 /
-  被控端无画面数据 / 收到数据解不出」给出提示。查远控日志用
-  `grep 'rd:'`（前缀是 `rd:`，不是 remote）。
+  进日志与回传文本（数据通道后开也会补发，不再丢）；ffmpeg
+  10 秒不出首帧会被看门狗杀掉并报错（无权限/不在 GUI 会话时
+  avfoundation 会挂着不出帧也不报错），avfoundation 设备清单
+  探不到屏幕时错误里带设备列表尾巴。查看器 15 秒无帧会区分
+  「桥连接未完成 / 被控端无画面数据 / 收到数据解不出」给出
+  提示。查远控日志用 `grep 'rd:'`（前缀是 `rd:`，不是
+  remote）；Mac 被控宿主日志在 `/tmp/polaris-rd-agent.log`。
+- **macOS 被控宿主（用户会话 LaunchAgent）**：抓屏/注入不在
+  root LaunchDaemon 里跑——它没有 WindowServer 连接、不是 TCC
+  授权主体，avfoundation 在那里不出帧（2026-12-20 真机：
+  媒体连通、零画面包、黑屏）。被控宿主改为 per-user
+  LaunchAgent（`com.cuijianzhuang.polaris-client.rd-agent`，
+  登录自启，同一二进制 `rd-agent` 子命令）在控制台用户 GUI
+  会话内抓屏（ffmpeg avfoundation）与注入（CGEvent），经状态
+  目录 unix socket（令牌鉴权）把画面帧回传 daemon、接收键鼠
+  事件。pkg postinstall 安装并在 gui 域拉起；应用内升级不重跑
+  postinstall，daemon 在「允许被控」时自愈安装/拉起（每分钟
+  探活一次），存量安装升级后自动迁移。没登录桌面时宿主不
+  运行，主控会收到明确报错而不是黑屏。
 - **远控访问凭据**：主控端连接时可带无人值守密码或临时验证码——
   按 ID 连接卡与设备详情各有一个可选凭据框，值同时填入密码与
   验证码两个字段，面板只按对方的同意方式校验其一、忽略另一个。
@@ -180,12 +196,12 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   SendInput、macOS 走 CGEvent（purego 直调，无 cgo），含鼠标
   绝对坐标、按键与组合键、剪贴板设值（`key` 事件按完整敲击
   执行）；主控 CLI 另有 `click <x> <y> [按钮]` 命令。macOS
-  被控端需在系统设置里给运行 daemon 的程序授予「屏幕录制」
-  与「辅助功能」权限，否则抓屏报错、注入被系统静默丢弃。权限
-  主体是守护进程二进制（macOS 为 root LaunchDaemon
-  `/usr/local/bin/polaris-client`，抓屏 ffmpeg 与注入都由它
-  发起），不是桌面应用——给应用授权不起作用。daemon 每 15 秒
-  在自身进程内探测两项授权并写 `rd-permissions.json`；开启
+  被控端需在系统设置里给被控宿主程序授予「屏幕录制」与
+  「辅助功能」权限，否则抓屏报错、注入被系统静默丢弃。权限
+  主体是用户会话 LaunchAgent 里的同一二进制
+  `/usr/local/bin/polaris-client`（抓屏 ffmpeg 与注入都由它
+  发起），不是桌面应用——给应用授权不起作用。宿主 agent 每
+  15 秒在自身进程内探测两项授权并写 `rd-permissions.json`；开启
   「允许被控」且缺权限时，本设备卡显示缺项与应授权的二进制
   路径，并提供一键跳转系统设置「屏幕录制/辅助功能」页的按钮，
   授权后约 15 秒自动刷新消失。Windows 被控（gdigrab +
@@ -202,7 +218,9 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   macOS .pkg 把 PolarisClient.app 装到 /Applications、CLI 装到
   /usr/local/bin，并由 postinstall 注册 LaunchDaemon
   （com.cuijianzhuang.polaris-client，开机自启、状态目录指向当前
-  控制台用户的 Application Support，与桌面应用共用登记状态）——
+  控制台用户的 Application Support，与桌面应用共用登记状态）
+  与被控宿主 LaunchAgent（com.cuijianzhuang.polaris-client.rd-agent，
+  登录自启、gui 域）——
   桌面应用本身不跑数据面，没有 daemon 时组网/代理都不会连接；
   daemon 在未登记时等待登记出现、不再直接退出。卸载 daemon：
   `sudo launchctl bootout system/com.cuijianzhuang.polaris-client`
