@@ -37,20 +37,26 @@ const (
 	inputMouse    = 0
 	inputKeyboard = 1
 
-	mouseMove       = 0x0001
-	mouseLeftDown   = 0x0002
-	mouseLeftUp     = 0x0004
-	mouseRightDown  = 0x0008
-	mouseRightUp    = 0x0010
-	mouseMiddleDown = 0x0020
-	mouseMiddleUp   = 0x0040
-	mouseAbsolute   = 0x8000
+	mouseMove        = 0x0001
+	mouseLeftDown    = 0x0002
+	mouseLeftUp      = 0x0004
+	mouseRightDown   = 0x0008
+	mouseRightUp     = 0x0010
+	mouseMiddleDown  = 0x0020
+	mouseMiddleUp    = 0x0040
+	mouseAbsolute    = 0x8000
+	mouseVirtualDesk = 0x4000
 
 	keyUp      = 0x0002
 	keyUnicode = 0x0004
 
 	smCxScreen = 0
 	smCyScreen = 1
+
+	smXVirtualScreen  = 76
+	smYVirtualScreen  = 77
+	smCxVirtualScreen = 78
+	smCyVirtualScreen = 79
 
 	cfUnicodeText = 13
 	gmemMoveable  = 0x0002
@@ -135,14 +141,19 @@ func (w *winInjector) log(format string, args ...any) {
 }
 
 func (w *winInjector) mouse(ev InputEvent) {
-	wpx, _, _ := procGetSystemMetrics.Call(smCxScreen)
-	hpx, _, _ := procGetSystemMetrics.Call(smCyScreen)
-	if wpx <= 1 || hpx <= 1 {
+	// Global virtual-desktop coordinates (multi-monitor): the
+	// host adds the captured display's origin before injecting.
+	vx, _, _ := procGetSystemMetrics.Call(smXVirtualScreen)
+	vy, _, _ := procGetSystemMetrics.Call(smYVirtualScreen)
+	vw, _, _ := procGetSystemMetrics.Call(smCxVirtualScreen)
+	vh, _, _ := procGetSystemMetrics.Call(smCyVirtualScreen)
+	if vw <= 1 || vh <= 1 {
 		return
 	}
-	nx := int32(int64(ev.X) * 65535 / int64(wpx-1))
-	ny := int32(int64(ev.Y) * 65535 / int64(hpx-1))
-	list := []input{{Type: inputMouse, mi: mouseInput{Dx: nx, Dy: ny, Flags: mouseMove | mouseAbsolute}}}
+	nx := int32((int64(ev.X) - int64(int32(vx))) * 65535 / (int64(vw) - 1))
+	ny := int32((int64(ev.Y) - int64(int32(vy))) * 65535 / (int64(vh) - 1))
+	flags := uint32(mouseMove | mouseAbsolute | mouseVirtualDesk)
+	list := []input{{Type: inputMouse, mi: mouseInput{Dx: nx, Dy: ny, Flags: flags}}}
 	if ev.Button != "" {
 		var down, up uint32
 		switch ev.Button {
@@ -157,7 +168,7 @@ func (w *winInjector) mouse(ev InputEvent) {
 		if ev.Down {
 			flag = down
 		}
-		list = append(list, input{Type: inputMouse, mi: mouseInput{Dx: nx, Dy: ny, Flags: flag | mouseAbsolute}})
+		list = append(list, input{Type: inputMouse, mi: mouseInput{Dx: nx, Dy: ny, Flags: flag | mouseAbsolute | mouseVirtualDesk}})
 	}
 	sendInputs(list)
 }

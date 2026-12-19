@@ -217,6 +217,22 @@ func (s *Service) RDReceivedFiles() []store.ReceivedFile {
 	return list
 }
 
+// RDDisplays lists the host monitors of the live session
+// (empty until the host reports; UI shows the picker only >1).
+func (s *Service) RDDisplays() []rd.Display {
+	s.mu.Lock()
+	v := s.viewer
+	s.mu.Unlock()
+	if v == nil || v.sess == nil {
+		return []rd.Display{}
+	}
+	list := v.sess.Displays()
+	if list == nil {
+		return []rd.Display{}
+	}
+	return list
+}
+
 func (s *Service) RDSessionStats() map[string]any {
 	s.mu.Lock()
 	v := s.viewer

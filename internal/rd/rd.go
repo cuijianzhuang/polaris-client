@@ -149,8 +149,9 @@ type InputEvent struct {
 // grant, encoder death) otherwise leave the controller staring at
 // a black viewer with the session looking healthy.
 type StatusEvent struct {
-	Type  string `json:"type"` // always "status"
-	Error string `json:"error,omitempty"`
+	Type     string    `json:"type"` // always "status"
+	Error    string    `json:"error,omitempty"`
+	Displays []Display `json:"displays,omitempty"`
 }
 
 // Injector applies input events on the host. NewInjector

@@ -40,9 +40,19 @@ type Session struct {
 	OnInput  func(ev InputEvent)
 	closed   atomic.Bool
 
-	mu         sync.Mutex
-	hostError  string // last StatusEvent error from the host (controller side)
-	lastStatus string // last status we owe the controller (host side)
+	mu              sync.Mutex
+	displays        []Display // host monitors reported by the peer (controller side)
+	pendingDisplays []Display // to report on input-channel open (host side)
+	hostError       string    // last StatusEvent error from the host (controller side)
+	lastStatus      string    // last status we owe the controller (host side)
+}
+
+// Displays returns the host monitors reported over the status
+// channel (empty until the host answers).
+func (s *Session) Displays() []Display {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Display(nil), s.displays...)
 }
 
 // HostError returns the capture/host failure the peer reported
@@ -157,9 +167,14 @@ func (s *Session) wireDataChannel(dc *webrtc.DataChannel) {
 	dc.OnOpen(func() {
 		s.mu.Lock()
 		msg := s.lastStatus
+		displays := s.pendingDisplays
 		s.mu.Unlock()
 		if msg != "" {
 			raw, _ := json.Marshal(StatusEvent{Type: "status", Error: msg})
+			_ = dc.SendText(string(raw))
+		}
+		if len(displays) > 1 {
+			raw, _ := json.Marshal(StatusEvent{Type: "status", Displays: displays})
 			_ = dc.SendText(string(raw))
 		}
 	})
@@ -219,7 +234,14 @@ func DialSessionWithTrack(ctx context.Context, hostAddr, sessionID, ourDeviceID,
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		var st StatusEvent
 		if json.Unmarshal(msg.Data, &st) == nil && st.Type == "status" {
-			sess.setHostError(st.Error)
+			if len(st.Displays) > 0 {
+				sess.mu.Lock()
+				sess.displays = st.Displays
+				sess.mu.Unlock()
+			}
+			if st.Error != "" {
+				sess.setHostError(st.Error)
+			}
 		}
 	})
 	// A video transceiver so the host's screen track has a home.
@@ -371,7 +393,10 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		source, injector = h.NewHost()
 	}
 	qc, _ := source.(QualityController)
+	dc2, _ := source.(DisplayController)
 	qos := newQoSState()
+	var dispMu sync.Mutex
+	dispX, dispY := 0, 0
 	var blockedOnce sync.Once
 	sess := &Session{PC: pc}
 	sess.OnInput = func(ev InputEvent) {
@@ -384,6 +409,22 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 				qc.RequestKeyframe()
 			}
 			return
+		case "display":
+			if dc2 != nil {
+				dc2.SetDisplay(ev.DisplayID)
+				if d, ok := findDisplay(dc2.Displays(), ev.DisplayID); ok {
+					dispMu.Lock()
+					dispX, dispY = d.X, d.Y
+					dispMu.Unlock()
+				}
+			}
+			return
+		}
+		if ev.Type == "mouse" {
+			dispMu.Lock()
+			ev.X += dispX
+			ev.Y += dispY
+			dispMu.Unlock()
 		}
 		if h.Permissions != nil {
 			input, clipboard, _ := h.Permissions()
@@ -408,6 +449,11 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 		case "input":
 			sess.Input = dc
 			sess.wireDataChannel(dc)
+			if dc2 != nil {
+				sess.mu.Lock()
+				sess.pendingDisplays = dc2.Displays()
+				sess.mu.Unlock()
+			}
 		case "file":
 			sess.FileDC = dc
 			h.wireFileReceiver(dc)
@@ -461,6 +507,31 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 	if sampleTrack != nil {
 		if qc != nil {
 			go qos.adapt(ctx, sess, qc, h.logf)
+		}
+		if dc2 != nil {
+			// The agent reports its monitors after capture
+			// starts, possibly after the input channel opened;
+			// poll briefly and (re)send the list when it lands.
+			go func() {
+				for i := 0; i < 15; i++ {
+					if list := dc2.Displays(); len(list) > 1 {
+						sess.mu.Lock()
+						sess.pendingDisplays = list
+						in := sess.Input
+						sess.mu.Unlock()
+						if in != nil && in.ReadyState() == webrtc.DataChannelStateOpen {
+							raw, _ := json.Marshal(StatusEvent{Type: "status", Displays: list})
+							_ = in.SendText(string(raw))
+						}
+						return
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(2 * time.Second):
+					}
+				}
+			}()
 		}
 		srcCtx, stopSource := context.WithCancel(ctx)
 		pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,18 +156,34 @@ func (s *FFmpegSource) inputArgs(ctx context.Context, bin string, fps int) ([]st
 	fr := fmt.Sprintf("%d", fps)
 	switch runtime.GOOS {
 	case "windows":
-		return []string{"-f", "gdigrab", "-framerate", fr, "-i", "desktop"}, nil
+		args := []string{"-f", "gdigrab", "-framerate", fr}
+		if d, ok := findDisplay(ListDisplays(s.Dir), s.currentDisplay()); ok && d.Width > 0 {
+			args = append(args, "-offset_x", fmt.Sprintf("%d", d.X),
+				"-offset_y", fmt.Sprintf("%d", d.Y),
+				"-video_size", fmt.Sprintf("%dx%d", d.Width, d.Height))
+		}
+		return append(args, "-i", "desktop"), nil
 	case "linux":
 		disp := os.Getenv("DISPLAY")
 		if disp == "" {
 			disp = ":0"
 		}
-		return []string{"-f", "x11grab", "-framerate", fr, "-i", disp}, nil
+		args := []string{"-f", "x11grab", "-framerate", fr}
+		if d, ok := findDisplay(ListDisplays(s.Dir), s.currentDisplay()); ok && d.Width > 0 {
+			args = append(args, "-video_size", fmt.Sprintf("%dx%d", d.Width, d.Height))
+			disp = fmt.Sprintf("%s+%d,%d", disp, d.X, d.Y)
+		}
+		return append(args, "-i", disp), nil
 	case "darwin":
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		out, _ := exec.CommandContext(pctx, bin, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "").CombinedOutput()
 		cancel()
 		idx, err := parseAVFoundationScreen(string(out))
+		if chosen := s.currentDisplay(); chosen != "" {
+			if n, cerr := strconv.Atoi(chosen); cerr == nil {
+				idx, err = n, nil
+			}
+		}
 		if err != nil {
 			// Keep the device list: "no capture screen" alone
 			// cannot distinguish no-permission (empty list),
@@ -210,6 +227,7 @@ type FFmpegSource struct {
 
 	mu             sync.Mutex
 	tier           string
+	display        string
 	restartPending bool
 	cancelRun      context.CancelFunc
 }

@@ -377,6 +377,24 @@ function startSession(id, did, name) {
     if (viewerOpen && A) {
       const stt = await call("RDSessionStats");
       const el = $("sessStats");
+      if (!window.__dispAt || Date.now() - window.__dispAt > 5000) {
+        window.__dispAt = Date.now();
+        call("RDDisplays").then((list) => {
+          const wrap = $("dispWrap"), seg = $("dispSeg");
+          if (!list || list.length < 2) { wrap.style.display = "none"; return; }
+          if (seg.dataset.n !== String(list.length)) {
+            seg.dataset.n = String(list.length);
+            seg.innerHTML = list.map((d, i) =>
+              `<button data-d="${d.id}" class="${i === 0 ? "on" : ""}">${d.name}</button>`).join("");
+            seg.querySelectorAll("button").forEach((b) => b.onclick = () => {
+              seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+              viewerPost({rdinput: {type: "display", displayId: b.dataset.d}});
+              toast("切换到" + b.textContent);
+            });
+          }
+          wrap.style.display = "";
+        });
+      }
       // Freeze recovery: connected but zero inbound bitrate for
       // a while -> ask the host for a fresh keyframe (encoder
       // restart), at most once per 10 s.
