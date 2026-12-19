@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -18,15 +17,19 @@ import (
 )
 
 // rdViewer is one live controller-side viewing session: a media
-// session to the host over the mesh tunnel, plus a loopback WebRTC
-// bridge that re-publishes the host's H.264 track to the desktop
-// app's WebView (which decodes it natively — no transcoding) and
+// session to the host over the mesh tunnel, plus a WebRTC bridge
+// that re-publishes the host's H.264 track to the desktop app's
+// WebView (which decodes it natively — no transcoding) and
 // forwards the page's input events back over the session's input
-// channel.
+// channel. The viewer page is served through the app's own asset
+// handler (same origin as the shell, /rd-viewer/): a loopback
+// http://127.0.0.1 iframe is blocked in WKWebView (ATS / mixed
+// content) and the page silently never loads — the 2026-12-20
+// Mac field failure, shell watchdog "查看器无响应" with no JS
+// ever running.
 type rdViewer struct {
 	sess    *rd.Session
 	pc      *webrtc.PeerConnection
-	srv     *http.Server
 	id      string
 	packets atomic.Int64 // host RTP packets forwarded to the page
 }
@@ -131,59 +134,6 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 	_ = cli.RDReportSession(ctx, sessionID, "wg-relay")
 
 	v.sess = sess
-	mux := http.NewServeMux()
-	// The page polls this until the first frame: host capture
-	// errors and a zero packet count turn an infinite black
-	// viewer into an explicit message.
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"packets":   v.packets.Load(),
-			"hostError": sess.HostError(),
-		})
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(viewerPage))
-	})
-	mux.HandleFunc("/offer", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			SDP string `json:"sdp"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: req.SDP}); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		answer, err := pc.CreateAnswer(nil)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if err := pc.SetLocalDescription(answer); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		<-webrtc.GatheringCompletePromise(pc)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"sdp": pc.LocalDescription().SDP})
-	})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		sess.Close()
-		_ = pc.Close()
-		return "", err
-	}
-	v.srv = &http.Server{Handler: mux}
-	go func() { _ = v.srv.Serve(ln) }()
-
 	s.mu.Lock()
 	old := s.viewer
 	s.viewer = v
@@ -191,7 +141,9 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 	if old != nil {
 		old.close()
 	}
-	return "http://" + ln.Addr().String() + "/", nil
+	// Same-origin path the shell iframes; apiServer routes
+	// /rd-viewer/* to ViewerHandler.
+	return "/rd-viewer/", nil
 }
 
 // CloseRDViewer tears down the live viewer, if any.
@@ -206,9 +158,6 @@ func (s *Service) CloseRDViewer() {
 }
 
 func (v *rdViewer) close() {
-	if v.srv != nil {
-		_ = v.srv.Close()
-	}
 	if v.sess != nil {
 		v.sess.Close()
 	}
@@ -222,4 +171,66 @@ func stripCIDR(addr string) string {
 		return addr[:i]
 	}
 	return addr
+}
+
+// ViewerHandler serves the viewer page and its bridge endpoints
+// under /rd-viewer/ on the app's own origin. Paths: /rd-viewer/
+// (page), /rd-viewer/offer (SDP exchange), /rd-viewer/status
+// (host-error / packet watchdog feed).
+func (s *Service) ViewerHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		v := s.viewer
+		s.mu.Unlock()
+		if v == nil {
+			http.Error(w, "no viewer session", http.StatusGone)
+			log.Printf("rd: viewer page requested with no live viewer (%s)", r.URL.Path)
+			return
+		}
+		switch r.URL.Path {
+		case "/rd-viewer/", "/rd-viewer":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(viewerPage))
+		case "/rd-viewer/status":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"packets":   v.packets.Load(),
+				"hostError": v.sess.HostError(),
+			})
+		case "/rd-viewer/offer":
+			var req struct {
+				SDP string `json:"sdp"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := v.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: req.SDP}); err != nil {
+				log.Printf("rd: viewer offer rejected: %v", err)
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			answer, err := v.pc.CreateAnswer(nil)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if err := v.pc.SetLocalDescription(answer); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			<-webrtc.GatheringCompletePromise(v.pc)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"sdp": v.pc.LocalDescription().SDP})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// RDViewerLog receives viewer-page JS errors / state reports from
+// the shell so a dead viewer leaves a rd: log line instead of
+// only a black rectangle.
+func (s *Service) RDViewerLog(msg string) {
+	log.Printf("rd: viewer: %s", msg)
 }
