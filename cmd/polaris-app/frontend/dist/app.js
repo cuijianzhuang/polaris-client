@@ -314,6 +314,7 @@ async function loadKernels() {
     if (k.name === "sing-box" && k.status === "installed") return ' <button class="btn" id="btnResetSingBox">重新下载</button>';
     if (k.name === "sing-box" && k.status === "missing") return ' <button class="btn" id="btnInstallSingBox">安装</button>';
     if (k.name === "OpenVPN" && k.status === "missing") return ' <button class="btn" id="btnInstallOpenVPN">安装</button>';
+    if (k.name === "WireGuard") return ' <button class="btn" id="btnInstallWG">安装官方应用</button>';
     return "";
   };
   card.innerHTML = list.map((k) => `<div class="kv"><span class="k">${k.name}${k.version ? " " + k.version : ""}<small>${k.detail}</small></span><span class="v">${label[k.status] || k.status}${btnFor(k)}</span></div>`).join("");
@@ -322,12 +323,13 @@ async function loadKernels() {
     if (!b) return;
     b.onclick = async () => {
       b.disabled = true; b.textContent = "安装中…";
-      try { await call(method); toast(doneMsg); } catch (e) { toast(e.message || "安装失败"); }
+      try { const r = await call(method); toast(typeof r === "string" && r ? r : doneMsg); } catch (e) { toast(e.message || "安装失败"); }
       loadKernels();
     };
   };
   wireInstall("btnInstallSingBox", "InstallSingBox", "sing-box 已安装");
   wireInstall("btnInstallOpenVPN", "InstallOpenVPN", "OpenVPN 已安装");
+  wireInstall("btnInstallWG", "InstallWireGuard", "");
   const b = $("btnResetSingBox");
   if (b) b.onclick = async () => {
     if (!(await appConfirm("删除已下载的 sing-box？daemon 下次启动代理时重新下载官方版本。"))) return;

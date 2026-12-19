@@ -2,7 +2,11 @@ package appui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,22 +107,44 @@ func (s *Service) ResetSingBox() error {
 // into the state dir (the same copy the daemon would fetch on its
 // next proxy start) so the settings page's install button works
 // before the proxy is ever started.
-func (s *Service) InstallSingBox() error {
+func (s *Service) InstallSingBox() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	_, err := proxy.EnsureSingBox(ctx, s.Dir)
-	return err
+	return "", err
 }
 
 // InstallOpenVPN installs OpenVPN through Homebrew on macOS — the
 // one platform with a sane unattended path. Everywhere else (and
 // without brew) it explains the manual route instead of guessing.
-func (s *Service) InstallOpenVPN() error {
+// Pinned official OpenVPN community Windows installers (2.6 line:
+// 2.6.24 ships no Windows installer; hashes computed from the
+// swupdate.openvpn.org downloads on 2026-12-19).
+var openVPNWindowsMSI = map[string][2]string{
+	"amd64": {"https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi", "31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6"},
+	"arm64": {"https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-arm64.msi", "1c5e21a537fb920f251de9f842f2582d744901d45a1cc5f1e911eade87b2d63f"},
+}
+
+func (s *Service) InstallOpenVPN() (string, error) {
 	if _, err := ovpn.FindOpenVPN(s.Dir); err == nil {
-		return nil
+		return "", nil
+	}
+	if runtime.GOOS == "windows" {
+		asset, ok := openVPNWindowsMSI[runtime.GOARCH]
+		if !ok {
+			return "", fmt.Errorf("没有适用于 %s 的 OpenVPN 安装包，请从 openvpn.net 手动安装", runtime.GOARCH)
+		}
+		path, err := downloadVerified(asset[0], asset[1])
+		if err != nil {
+			return "", err
+		}
+		if err := exec.Command("msiexec", "/i", path).Start(); err != nil {
+			return "", fmt.Errorf("启动安装程序失败：%w", err)
+		}
+		return "已打开 OpenVPN 官方安装程序，跟随向导完成安装后回到这里刷新", nil
 	}
 	if runtime.GOOS != "darwin" {
-		return fmt.Errorf("请手动安装 OpenVPN 2.6+，或把 openvpn 二进制放进状态目录的 bin/")
+		return "", fmt.Errorf("请手动安装 OpenVPN 2.6+，或把 openvpn 二进制放进状态目录的 bin/")
 	}
 	brew := ""
 	for _, cand := range []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"} {
@@ -128,7 +154,7 @@ func (s *Service) InstallOpenVPN() error {
 		}
 	}
 	if brew == "" {
-		return fmt.Errorf("未找到 Homebrew：先装 Homebrew（brew.sh），或用其他方式安装 OpenVPN 后把二进制放进 bin/")
+		return "", fmt.Errorf("未找到 Homebrew：先装 Homebrew（brew.sh），或用其他方式安装 OpenVPN 后把二进制放进 bin/")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -140,10 +166,100 @@ func (s *Service) InstallOpenVPN() error {
 		if len(lines) > 0 {
 			tail = lines[len(lines)-1]
 		}
-		return fmt.Errorf("brew install openvpn 失败：%s", tail)
+		return "", fmt.Errorf("brew install openvpn 失败：%s", tail)
 	}
 	if _, err := ovpn.FindOpenVPN(s.Dir); err != nil {
-		return fmt.Errorf("安装完成但仍未检测到 openvpn，请重启应用再看")
+		return "", fmt.Errorf("安装完成但仍未检测到 openvpn，请重启应用再看")
 	}
-	return nil
+	return "", nil
+}
+
+// InstallWireGuard offers the official WireGuard app (for users
+// who import panel-issued .conf profiles with it). The client's
+// own mesh engine is compiled in and unaffected either way.
+func (s *Service) InstallWireGuard() (string, error) {
+	switch runtime.GOOS {
+	case "darwin":
+		if err := openURL("https://apps.apple.com/app/wireguard/id1451685025"); err != nil {
+			return "", err
+		}
+		return "已打开 App Store 的 WireGuard 页面，点「获取」安装（客户端内置组网引擎不受影响）", nil
+	case "windows":
+		// The official bootstrapper picks the right MSI and checks
+		// its signature itself, so no hash pin applies here.
+		path, err := downloadToTemp("https://download.wireguard.com/windows-client/wireguard-installer.exe", "wireguard-installer.exe")
+		if err != nil {
+			return "", err
+		}
+		if err := exec.Command(path).Start(); err != nil {
+			return "", fmt.Errorf("启动安装程序失败：%w", err)
+		}
+		return "已启动 WireGuard 官方安装程序（客户端内置组网引擎不受影响）", nil
+	default:
+		return "", fmt.Errorf("请用发行版包管理器安装 wireguard-tools，或看 wireguard.com/install")
+	}
+}
+
+func openURL(u string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", u)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+	default:
+		cmd = exec.Command("xdg-open", u)
+	}
+	return cmd.Start()
+}
+
+func downloadToTemp(url, name string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载失败：HTTP %d", resp.StatusCode)
+	}
+	path := filepath.Join(os.TempDir(), name)
+	f, err := os.Create(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// downloadVerified downloads a file and checks its SHA-256 before
+// returning the local path — the same bar as the sing-box pin.
+func downloadVerified(url, wantSHA256 string) (string, error) {
+	name := url[strings.LastIndex(url, "/")+1:]
+	path, err := downloadToTemp(url, name)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA256 {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("安装包校验不符（期望 %s…，实际 %s…），已丢弃", wantSHA256[:12], got[:12])
+	}
+	return path, nil
 }
