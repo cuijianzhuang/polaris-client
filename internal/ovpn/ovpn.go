@@ -33,7 +33,28 @@ func FindOpenVPN(dir string) (string, error) {
 	if p, err := exec.LookPath("openvpn"); err == nil {
 		return p, nil
 	}
+	// Minimal-PATH processes (GUI app, launchd service) miss
+	// package-manager locations — probe them explicitly.
+	for _, d := range wellKnownBinDirs(name) {
+		cand := filepath.Join(d, name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand, nil
+		}
+	}
 	return "", fmt.Errorf("openvpn binary not found: install OpenVPN (2.6+) or place %s in %s", name, filepath.Join(dir, "bin"))
+}
+
+// wellKnownBinDirs mirrors proxy.wellKnownBinDirs: locations a
+// minimal-PATH process would otherwise miss.
+func wellKnownBinDirs(name string) []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/local/sbin"}
+	case "windows":
+		return []string{`C:\Program Files\OpenVPN\bin`, `C:\Program Files (x86)\OpenVPN\bin`}
+	default:
+		return []string{"/usr/local/bin", "/usr/local/sbin", "/snap/bin"}
+	}
 }
 
 // Runner supervises one openvpn child process.
