@@ -226,9 +226,19 @@ $("tbMouse").onclick = () => {
   toast(mouseOn ? "鼠标发送已开启" : "鼠标发送已暂停（仅观看）");
 };
 
-/* appPrompt: text-input sibling of appConfirm (same modal shell). */
-let promptResolve = null;
+/* appPrompt: text-input sibling of appConfirm (same modal shell).
+   The modal markup sits AFTER the <script> tag in index.html, so —
+   exactly like appConfirm — the buttons are wired lazily inside
+   the call, never at script top level: a top-level $("promptYes")
+   is null while the script runs and would kill the whole script. */
+let promptResolve = null, promptWired = false;
 function appPrompt(msg) {
+  if (!promptWired) {
+    promptWired = true;
+    $("promptYes").onclick = () => promptDone($("promptInput").value.trim() || null);
+    $("promptNo").onclick = () => promptDone(null);
+    $("promptInput").addEventListener("keydown", (e) => { if (e.key === "Enter") promptDone($("promptInput").value.trim() || null); if (e.key === "Escape") promptDone(null); });
+  }
   $("promptMsg").textContent = msg;
   $("promptInput").value = "";
   $("promptWrap").style.display = "flex";
@@ -239,9 +249,6 @@ function promptDone(v) {
   $("promptWrap").style.display = "none";
   if (promptResolve) { const r = promptResolve; promptResolve = null; r(v); }
 }
-$("promptYes").onclick = () => promptDone($("promptInput").value.trim() || null);
-$("promptNo").onclick = () => promptDone(null);
-$("promptInput").addEventListener("keydown", (e) => { if (e.key === "Enter") promptDone($("promptInput").value.trim() || null); if (e.key === "Escape") promptDone(null); });
 
 /* ---------- wiring ---------- */
 document.querySelectorAll("#nav a").forEach((a) => a.onclick = () => {
