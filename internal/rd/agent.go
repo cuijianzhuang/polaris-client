@@ -230,6 +230,10 @@ func serveAgentConn(ctx context.Context, conn net.Conn, token string, opts Agent
 				if json.Unmarshal(payload, &ev) == nil && injector != nil {
 					injector.Apply(ev)
 				}
+			case 'D': // display id
+				if dc, ok := src.(DisplayController); ok {
+					dc.SetDisplay(string(payload))
+				}
 			case 'Q': // quality tier name, or "keyframe"
 				if qc, ok := src.(QualityController); ok {
 					if string(payload) == "keyframe" {
@@ -253,6 +257,14 @@ func serveAgentConn(ctx context.Context, conn net.Conn, token string, opts Agent
 		_ = writeAgentFrame(conn, 'E', []byte("本机没有可用的抓屏源"))
 		wmu.Unlock()
 		return
+	}
+	if dc, ok := src.(DisplayController); ok {
+		if list := dc.Displays(); len(list) > 0 {
+			raw, _ := json.Marshal(list)
+			wmu.Lock()
+			_ = writeAgentFrame(conn, 'D', raw)
+			wmu.Unlock()
+		}
 	}
 	if err := src.Start(sessCtx, emit); err != nil && sessCtx.Err() == nil {
 		opts.logf("rd: host agent capture failed: %v", err)
@@ -294,6 +306,7 @@ type agentHost struct {
 	mu          sync.Mutex
 	conn        net.Conn
 	pendingTier string
+	displays    []Display
 	wmu         sync.Mutex
 }
 
@@ -319,6 +332,24 @@ func (h *agentHost) SetQuality(tier string) {
 	}
 	h.wmu.Lock()
 	_ = writeAgentFrame(conn, 'Q', []byte(tier))
+	h.wmu.Unlock()
+}
+
+func (h *agentHost) Displays() []Display {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]Display(nil), h.displays...)
+}
+
+func (h *agentHost) SetDisplay(id string) {
+	h.mu.Lock()
+	conn := h.conn
+	h.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	h.wmu.Lock()
+	_ = writeAgentFrame(conn, 'D', []byte(id))
 	h.wmu.Unlock()
 }
 
@@ -396,6 +427,13 @@ func (h *agentHost) Start(ctx context.Context, emit func(au []byte)) error {
 			return fmt.Errorf("被控宿主连接中断：%w", err)
 		}
 		switch typ {
+		case 'D':
+			var list []Display
+			if json.Unmarshal(payload, &list) == nil {
+				h.mu.Lock()
+				h.displays = list
+				h.mu.Unlock()
+			}
 		case 'V':
 			frames++
 			emit(payload)
