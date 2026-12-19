@@ -37,7 +37,9 @@ func NewScreenSource(dir string, logf func(format string, args ...any)) VideoSou
 }
 
 // FindFFmpeg locates ffmpeg: the client's bin/ first (where the
-// installers may drop it), then PATH.
+// pinned download lands), then PATH, then the package-manager
+// locations a minimal-PATH service process would miss (the same
+// list the sing-box finder probes).
 func FindFFmpeg(dir string) (string, error) {
 	name := "ffmpeg"
 	if runtime.GOOS == "windows" {
@@ -49,6 +51,21 @@ func FindFFmpeg(dir string) (string, error) {
 	}
 	if p, err := exec.LookPath("ffmpeg"); err == nil {
 		return p, nil
+	}
+	var dirs []string
+	switch runtime.GOOS {
+	case "darwin":
+		dirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+	case "windows":
+		dirs = []string{`C:\Program Files\ffmpeg\bin`}
+	default:
+		dirs = []string{"/usr/local/bin", "/usr/local/sbin", "/snap/bin"}
+	}
+	for _, d := range dirs {
+		cand := filepath.Join(d, name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand, nil
+		}
 	}
 	return "", fmt.Errorf("ffmpeg not found: install ffmpeg or place %s in %s", name, filepath.Join(dir, "bin"))
 }
@@ -133,7 +150,14 @@ type FFmpegSource struct {
 func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	bin, err := FindFFmpeg(s.Dir)
 	if err != nil {
-		return err
+		// No capture kernel yet: fetch the pinned build so the
+		// first session has a picture instead of a black viewer.
+		s.logf("rd: ffmpeg missing, downloading pinned v%s…", FFmpegVersion)
+		bin, err = EnsureFFmpeg(ctx, s.Dir)
+		if err != nil {
+			return err
+		}
+		s.logf("rd: ffmpeg ready at %s", bin)
 	}
 	input, err := s.inputArgs(ctx, bin)
 	if err != nil {

@@ -567,12 +567,14 @@ async function loadKernels() {
     { name: "sing-box", version: "1.13.5", status: "installed", detail: "sing-box version 1.13.5" },
     { name: "WireGuard", version: "0.0.20250522", status: "builtin", detail: "wireguard-go 已编译进 daemon" },
     { name: "OpenVPN", version: "", status: "missing", detail: "未检测到" },
+    { name: "FFmpeg", version: "8.1.4", status: "missing", detail: "远控抓屏需要；未安装时首次被控会自动下载钉版构建" },
   ];
   const label = { installed: "已安装", builtin: "内置", missing: "未安装" };
   const btnFor = (k) => {
     if (k.name === "sing-box" && k.status === "installed") return ' <button class="btn" id="btnResetSingBox">重新下载</button>';
     if (k.name === "sing-box" && k.status === "missing") return ' <button class="btn" id="btnInstallSingBox">安装</button>';
     if (k.name === "OpenVPN" && k.status === "missing") return ' <button class="btn" id="btnInstallOpenVPN">安装</button>';
+    if (k.name === "FFmpeg" && k.status === "missing") return ' <button class="btn" id="btnInstallFFmpeg">安装</button>';
     if (k.name === "WireGuard") return ' <button class="btn" id="btnInstallWG">安装官方应用</button>';
     return "";
   };
@@ -588,6 +590,7 @@ async function loadKernels() {
   };
   wireInstall("btnInstallSingBox", "InstallSingBox", "sing-box 已安装");
   wireInstall("btnInstallOpenVPN", "InstallOpenVPN", "OpenVPN 已安装");
+  wireInstall("btnInstallFFmpeg", "InstallFFmpeg", "FFmpeg 已安装");
   wireInstall("btnInstallWG", "InstallWireGuard", "");
   const b = $("btnResetSingBox");
   if (b) b.onclick = async () => {
