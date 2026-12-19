@@ -116,6 +116,14 @@ func (s *Session) waitConnected(ctx context.Context) error {
 // DialSession performs the signed handshake to the host's tunnel
 // address and returns a connected session.
 func DialSession(ctx context.Context, hostAddr, sessionID, ourDeviceID, ourPrivateB64, hostPublicB64 string, tunnelIPs []string) (*Session, error) {
+	return DialSessionWithTrack(ctx, hostAddr, sessionID, ourDeviceID, ourPrivateB64, hostPublicB64, tunnelIPs, nil)
+}
+
+// DialSessionWithTrack is DialSession with a hook for the host's
+// video track: onTrack (when set) takes over reading the track —
+// the in-app viewer's forwarder does — instead of the default
+// drain-and-count.
+func DialSessionWithTrack(ctx context.Context, hostAddr, sessionID, ourDeviceID, ourPrivateB64, hostPublicB64 string, tunnelIPs []string, onTrack func(*webrtc.TrackRemote)) (*Session, error) {
 	pc, err := newPeerConnection(tunnelIPs)
 	if err != nil {
 		return nil, err
@@ -131,6 +139,10 @@ func DialSession(ctx context.Context, hostAddr, sessionID, ourDeviceID, ourPriva
 		return nil, err
 	}
 	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if onTrack != nil {
+			onTrack(track)
+			return
+		}
 		for {
 			if _, _, err := track.ReadRTP(); err != nil {
 				return

@@ -166,30 +166,82 @@ async function refreshHosts() {
 }
 
 /* ---------- session ---------- */
-let curSession = null, sessTimer = null;
+let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true;
+function viewerPost(msg) { const f = $("viewerFrame"); if (f && f.contentWindow) f.contentWindow.postMessage(msg, "*"); }
 async function connect([uid, did, name]) {
   const id = A ? await call("RDConnect", uid, did) : "mock-session";
   if (!id) return;
-  curSession = id;
+  curSession = id; viewerOpen = false;
   $("sessTitle").textContent = "远程桌面 — " + name;
   $("sessStat").textContent = "等待对方同意…";
   $("session").classList.add("open");
   clearInterval(sessTimer);
   sessTimer = setInterval(async () => {
     const st = A ? await call("RDSessionStatus", id) : "active";
-    if (st) $("sessStat").textContent = "状态：" + st;
-    if (["rejected", "ended", "expired"].includes(st)) { clearInterval(sessTimer); }
+    if (st && !viewerOpen) $("sessStat").textContent = "状态：" + st;
+    if (["rejected", "ended", "expired"].includes(st)) { clearInterval(sessTimer); return; }
+    if ((st === "accepted" || st === "active") && !viewerOpen && A) {
+      viewerOpen = true;
+      try {
+        const url = await call("OpenRDViewer", id, did);
+        $("viewerFrame").src = url;
+        $("sessStat").textContent = "已同意，正在建立画面…";
+      } catch (e) {
+        viewerOpen = false;
+        $("sessStat").textContent = "画面建立失败：" + (e.message || e);
+      }
+    }
   }, 2000);
 }
 $("btnSessEnd").onclick = async () => {
   clearInterval(sessTimer);
+  if (A) await call("CloseRDViewer");
   if (curSession && A) await call("RDEnd", curSession);
-  curSession = null;
+  curSession = null; viewerOpen = false;
+  $("viewerFrame").src = "about:blank";
   $("session").classList.remove("open");
 };
-$("tbClip").onclick = () => toast("剪贴板发送在真机抓屏批次接入");
-$("tbKey").onclick = () => toast("组合键发送在真机抓屏批次接入");
-$("tbMouse").onclick = () => toast("鼠标发送在真机抓屏批次接入");
+window.addEventListener("message", (e) => {
+  if (e.data && e.data.rdstate) {
+    $("sessStat").textContent = {connected: "已连接", connecting: "连接中…", disconnected: "连接中断", failed: "连接失败", closed: "已断开"}[e.data.rdstate] || e.data.rdstate;
+  }
+});
+$("tbClip").onclick = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) { toast("本机剪贴板是空的"); return; }
+    viewerPost({rdinput: {type: "clipboard", text}});
+    viewerPost({rdinput: {type: "key", key: "ctrl+v", down: true}});
+    toast("已发送剪贴板并粘贴");
+  } catch (e) { toast("读不到本机剪贴板：" + (e.message || e)); }
+};
+$("tbKey").onclick = async () => {
+  const k = await appPrompt("发送按键或组合键（如 enter、ctrl+c、ctrl+shift+esc、alt+f4）");
+  if (k) { viewerPost({rdinput: {type: "key", key: k, down: true}}); }
+};
+$("tbMouse").onclick = () => {
+  mouseOn = !mouseOn;
+  $("tbMouse").classList.toggle("off", !mouseOn);
+  viewerPost({rdctl: "mouse", on: mouseOn});
+  toast(mouseOn ? "鼠标发送已开启" : "鼠标发送已暂停（仅观看）");
+};
+
+/* appPrompt: text-input sibling of appConfirm (same modal shell). */
+let promptResolve = null;
+function appPrompt(msg) {
+  $("promptMsg").textContent = msg;
+  $("promptInput").value = "";
+  $("promptWrap").style.display = "flex";
+  setTimeout(() => $("promptInput").focus(), 30);
+  return new Promise((res) => { promptResolve = res; });
+}
+function promptDone(v) {
+  $("promptWrap").style.display = "none";
+  if (promptResolve) { const r = promptResolve; promptResolve = null; r(v); }
+}
+$("promptYes").onclick = () => promptDone($("promptInput").value.trim() || null);
+$("promptNo").onclick = () => promptDone(null);
+$("promptInput").addEventListener("keydown", (e) => { if (e.key === "Enter") promptDone($("promptInput").value.trim() || null); if (e.key === "Escape") promptDone(null); });
 
 /* ---------- wiring ---------- */
 document.querySelectorAll("#nav a").forEach((a) => a.onclick = () => {
