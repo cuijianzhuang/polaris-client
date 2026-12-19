@@ -24,7 +24,7 @@ func TestLocalizeRuleSetsPrunesDead(t *testing.T) {
 		"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
 		"route": map[string]any{
 			"rule_set": []any{
-				map[string]any{"type": "remote", "tag": "good", "format": "binary", "url": srv.URL + "/good.srs"},
+				map[string]any{"type": "remote", "tag": "good", "format": "binary", "url": srv.URL + "/good.srs", "download_detour": "proxy", "update_interval": "24h"},
 				map[string]any{"type": "remote", "tag": "geoip-cloudflare", "format": "binary", "url": srv.URL + "/dead.srs"},
 			},
 			"rules": []any{
@@ -53,6 +53,14 @@ func TestLocalizeRuleSetsPrunesDead(t *testing.T) {
 	good := sets[0].(map[string]any)
 	if good["type"] != "local" || good["url"] != nil {
 		t.Fatalf("good set not localized: %v", good)
+	}
+	for _, k := range []string{"download_detour", "update_interval", "http_client"} {
+		if _, ok := good[k]; ok {
+			t.Fatalf("remote-only field %s survived localization: %v", k, good)
+		}
+	}
+	if good["format"] != "binary" || good["tag"] != "good" {
+		t.Fatalf("kept fields wrong: %v", good)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "rulesets", "good.srs")); err != nil || string(data) != "SRS-DATA" {
 		t.Fatalf("cached file: %v %q", err, data)
