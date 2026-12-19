@@ -889,7 +889,7 @@ func cmdRD(args []string) error {
 		if !accepted {
 			return fmt.Errorf("session was not accepted in time")
 		}
-		snap, err := client.Peers(ctx, inboundID, 0, 0)
+		snap, err := client.Peers(ctx, inboundID, "", 0)
 		if err != nil {
 			return err
 		}

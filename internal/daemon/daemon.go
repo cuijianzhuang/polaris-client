@@ -395,7 +395,7 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 				case "accepted":
 					if _, dup := accepted[s.ID]; !dup {
 						info := acceptedInfo{controllerDevice: s.ControllerDeviceID}
-						if snap, err := d.Client.Peers(ctx, s.InboundID, 0, 0); err == nil {
+						if snap, err := d.Client.Peers(ctx, s.InboundID, "", 0); err == nil {
 							info.selfAddr = snap.Self.Address
 							for _, p := range snap.Peers {
 								if p.DeviceID == s.ControllerDeviceID {
@@ -607,7 +607,7 @@ type inboundRunner struct {
 	index   int
 	inbound panel.Inbound
 	applier mesh.Applier
-	version int64
+	version string // last peers snapshot fingerprint (opaque)
 
 	mu     sync.Mutex
 	snap   *panel.PeersSnapshot
