@@ -138,6 +138,24 @@ func (c *Client) RDCreateSession(ctx context.Context, r RDCreateSessionRequest) 
 	return &out, nil
 }
 
+type RDConnectByIDRequest struct {
+	DeviceID          string `json:"deviceId"`
+	AccessPassword    string `json:"accessPassword,omitempty"`
+	TempCode          string `json:"tempCode,omitempty"`
+	SelectedDisplayID string `json:"selectedDisplayId,omitempty"`
+	AudioEnabled      bool   `json:"audioEnabled,omitempty"`
+}
+
+// RDConnectByID initiates a session naming only the host's
+// device ID; the panel resolves the owning account.
+func (c *Client) RDConnectByID(ctx context.Context, r RDConnectByIDRequest) (*RDSessionView, error) {
+	var out RDSessionView
+	if err := c.do(ctx, http.MethodPost, "/wg-client/rd/connect", r, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) RDRespondSession(ctx context.Context, id string, accept bool) error {
 	return c.do(ctx, http.MethodPost, "/wg-client/rd/sessions/"+id+"/respond", map[string]bool{"accept": accept}, nil)
 }
