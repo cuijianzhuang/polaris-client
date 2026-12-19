@@ -25,6 +25,7 @@ type Snapshot struct {
 	Enrolled      bool               `json:"enrolled"`
 	Username      string             `json:"username"`
 	DeviceName    string             `json:"deviceName"`
+	DeviceID      string             `json:"deviceId"`
 	PanelURL      string             `json:"panelURL"`
 	Suspended     bool               `json:"suspended"`
 	ProxyMode     string             `json:"proxyMode"`
@@ -59,6 +60,7 @@ func LoadSnapshot(dir string) Snapshot {
 		v.Enrolled = st.DeviceToken != ""
 		v.Username = st.Username
 		v.DeviceName = st.DeviceName
+		v.DeviceID = st.DeviceID
 		v.PanelURL = store.EffectivePanelURL(st)
 		// The subscription normally arrives via the panel with the
 		// device token — a stored URL is only the fallback source.
