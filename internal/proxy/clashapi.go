@@ -19,39 +19,75 @@ const DefaultClashAPI = "127.0.0.1:19090"
 
 // EnsureClashAPI guarantees the config exposes a Clash API and
 // reports the effective endpoint. A config that already defines
-// experimental.clash_api is respected as-is (its endpoint is
-// read back); otherwise the client's endpoint is injected with
-// selection persistence (store_selected over a cache file in the
-// state dir, so a sing-box restart keeps the user's node choice).
+// experimental.clash_api keeps its endpoint (read back); otherwise
+// the client's endpoint is injected. Either way selection
+// persistence goes through experimental.cache_file in the state
+// dir, so a sing-box restart keeps the user's node choice.
+//
+// The cache settings must NOT live inside clash_api: sing-box
+// ≥1.8 (the client pins 1.13.5) FATALs at startup on the legacy
+// clash_api cache_file / cache_id / store_fakeip / store_selected
+// fields ("cache_file and related fields in Clash API is
+// deprecated"), which put the proxy into a crash-restart loop.
+// Subscription configs still carrying those fields are migrated:
+// the values move to experimental.cache_file and the legacy keys
+// are stripped. Verified against the pinned 1.13.5 binary's
+// `check` (legacy form exits 1, migrated form exits 0).
 func EnsureClashAPI(raw []byte, cacheFile string) ([]byte, string) {
 	var cfg map[string]any
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return raw, ""
 	}
 	exp, _ := cfg["experimental"].(map[string]any)
-	if exp != nil {
-		if ca, ok := exp["clash_api"].(map[string]any); ok && ca != nil {
-			ep, _ := ca["external_controller"].(string)
-			if ep == "" {
-				ep = "127.0.0.1:9090" // sing-box default
-			}
-			return raw, ep
-		}
-	}
 	if exp == nil {
 		exp = map[string]any{}
 		cfg["experimental"] = exp
 	}
-	exp["clash_api"] = map[string]any{
-		"external_controller": DefaultClashAPI,
-		"cache_file":          cacheFile,
-		"store_selected":      true,
+	ca, _ := exp["clash_api"].(map[string]any)
+	ep := DefaultClashAPI
+	changed := false
+	if ca != nil {
+		if s, _ := ca["external_controller"].(string); s != "" {
+			ep = s
+		} else {
+			ep = "127.0.0.1:9090" // sing-box default
+		}
+	} else {
+		ca = map[string]any{"external_controller": DefaultClashAPI}
+		exp["clash_api"] = ca
+		changed = true
+	}
+	// Migrate/strip the legacy cache fields sing-box ≥1.8 rejects.
+	legacy := map[string]any{}
+	for _, k := range []string{"cache_file", "cache_id", "store_fakeip", "store_selected"} {
+		if v, ok := ca[k]; ok {
+			legacy[k] = v
+			delete(ca, k)
+			changed = true
+		}
+	}
+	if _, ok := exp["cache_file"].(map[string]any); !ok {
+		cf := map[string]any{"enabled": true, "path": cacheFile}
+		if p, ok := legacy["cache_file"].(string); ok && p != "" {
+			cf["path"] = p
+		}
+		if v, ok := legacy["cache_id"]; ok {
+			cf["cache_id"] = v
+		}
+		if v, ok := legacy["store_fakeip"]; ok {
+			cf["store_fakeip"] = v
+		}
+		exp["cache_file"] = cf
+		changed = true
+	}
+	if !changed {
+		return raw, ep
 	}
 	out, err := json.Marshal(cfg)
 	if err != nil {
 		return raw, ""
 	}
-	return out, DefaultClashAPI
+	return out, ep
 }
 
 // ClashMember is one selectable node inside a group.

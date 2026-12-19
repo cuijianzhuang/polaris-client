@@ -78,7 +78,11 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
 
 - **节点选择与分流规则（代理页）**：准备 sing-box 配置时自动保证
   Clash API 可用（模板没配则注入 `127.0.0.1:19090` 并开启选择持久化，
-  模板自带则沿用其端点，生效端点写进 `proxy-status.json`），代理页
+  模板自带则沿用其端点，生效端点写进 `proxy-status.json`）。持久化
+  走 `experimental.cache_file`；订阅模板若把旧版 `cache_file` /
+  `store_selected` 等字段写在 `clash_api` 里（sing-box ≥1.8 启动即
+  FATAL、代理崩溃循环），准备配置时自动迁移到 `experimental.cache_file`
+  并剥掉旧字段。代理页
   「节点选择」据此列出节点组、切换出口、逐节点测速；「分流规则」
   维护本地规则表 `proxy-rules.json`（域名精确/后缀/关键字、IP 网段
   → 走代理/直连/拦截），daemon 在准备配置时把规则合并到订阅规则
