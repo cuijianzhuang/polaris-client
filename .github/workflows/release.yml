@@ -104,6 +104,7 @@ jobs:
           if [ "${{ matrix.goarch }}" = "amd64" ]; then
             cp appart/polaris-app stage/
             cp packaging/polaris-client.desktop stage/
+            cp cmd/polaris-app/icon-512.png stage/
             cfg="packaging/nfpm-app.yaml"
           fi
           curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_x86_64.tar.gz
@@ -177,6 +178,7 @@ jobs:
           Copy-Item "$env:TEMP\pkgx\*\polaris-client.exe" packaging/stage/
           Copy-Item "$env:TEMP\pkgx\*\wintun.dll" packaging/stage/
           Copy-Item "$env:TEMP\pkgx\*\README.md" packaging/stage/
+          Copy-Item cmd/polaris-app/app.ico packaging/stage/
           # The desktop app ships inside the installer too: without
           # it a Windows install only had the CLI and the web console.
           $env:CGO_ENABLED = "0"
@@ -229,12 +231,15 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then ver="${{ inputs.version }}"; else ver="${GITHUB_REF_NAME}"; fi
           mkdir -p "PolarisClient.app/Contents/MacOS"
           GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w -X main.version=${ver} -X main.defaultPanelURL=${{ vars.POLARIS_DEFAULT_PANEL_URL }}" -o "PolarisClient.app/Contents/MacOS/polaris-app" ./cmd/polaris-app
+          mkdir -p "PolarisClient.app/Contents/Resources"
+          iconutil -c icns cmd/polaris-app/AppIcon.iconset -o "PolarisClient.app/Contents/Resources/AppIcon.icns"
           cat > "PolarisClient.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleName</key><string>PolarisClient</string>
             <key>CFBundleExecutable</key><string>polaris-app</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundleIdentifier</key><string>com.cuijianzhuang.polaris-client</string>
             <key>CFBundleShortVersionString</key><string>${ver#v}</string>
             <key>CFBundlePackageType</key><string>APPL</string>

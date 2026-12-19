@@ -9,6 +9,7 @@
 #endif
 
 [Setup]
+SetupIconFile=stage\app.ico
 AppId={{8F3B2C41-6A2E-4C0F-9D5B-1E7A3C5D9B20}
 AppName=Polaris Client
 AppVersion={#AppVersion}
@@ -24,6 +25,7 @@ UninstallDisplayName=Polaris Client
 
 [Files]
 Source: "stage\polaris-app.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "stage\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\polaris-client.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -32,8 +34,8 @@ Source: "stage\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
 
 [Icons]
-Name: "{group}\Polaris Client"; Filename: "{app}\polaris-app.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Polaris Client"; Filename: "{app}\polaris-app.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\Polaris Client"; Filename: "{app}\polaris-app.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app.ico"
+Name: "{autodesktop}\Polaris Client"; Filename: "{app}\polaris-app.exe"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\app.ico"
 Name: "{group}\Polaris Client Console"; Filename: "{app}\polaris-client.exe"; Parameters: "ui"; WorkingDir: "{app}"
 Name: "{group}\Polaris Client (daemon)"; Filename: "{app}\polaris-client.exe"; Parameters: "daemon"; WorkingDir: "{app}"
 

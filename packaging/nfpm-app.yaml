@@ -25,5 +25,7 @@ contents:
       mode: 0755
   - src: ./stage/polaris-client.desktop
     dst: /usr/share/applications/polaris-client.desktop
+  - src: ./stage/icon-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/polaris-client.png
   - src: ./stage/README.md
     dst: /usr/share/doc/polaris-client/README.md
