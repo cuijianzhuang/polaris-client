@@ -204,7 +204,14 @@ async function connectByID() {
   let hosts = allHosts;
   if (!hosts.length && A) { const r = await call("RDHosts"); hosts = (r && r.hosts) || []; }
   const h = hosts.find((x) => (x.deviceId || "").toLowerCase() === code.toLowerCase());
-  if (!h) { toast("未找到该设备（不在你的设备列表里）"); return; }
+  if (!h) {
+    // Not in the local list: it may be another user's device —
+    // the panel resolves the owner from the ID alone.
+    if (!A) { toast("未找到该设备（不在你的设备列表里）"); return; }
+    const id = await call("RDConnectByID", code);
+    if (id) startSession(id, code, "设备 " + code);
+    return;
+  }
   if (h.online === false) { toast("该设备当前离线"); return; }
   connect([h.userId, h.deviceId, h.name || h.username || h.deviceId]);
 }
@@ -221,6 +228,9 @@ function viewerPost(msg) { const f = $("viewerFrame"); if (f && f.contentWindow)
 async function connect([uid, did, name]) {
   const id = A ? await call("RDConnect", uid, did) : "mock-session";
   if (!id) return;
+  startSession(id, did, name);
+}
+function startSession(id, did, name) {
   curSession = id; viewerOpen = false;
   $("sessTitle").textContent = "远程桌面 — " + name;
   $("sessStat").textContent = "等待对方同意…";

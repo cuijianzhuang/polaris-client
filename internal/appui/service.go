@@ -436,6 +436,27 @@ func (s *Service) watchSession(cli *panel.Client, id string) {
 	}
 }
 
+// RDConnectByID starts a session against a device ID whose
+// owner this client does not know (another user's device): the
+// panel resolves the account from the ID alone.
+func (s *Service) RDConnectByID(deviceID string) (string, error) {
+	cli, err := s.client()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sess, err := cli.RDConnectByID(ctx, panel.RDConnectByIDRequest{DeviceID: deviceID})
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.sessions[sess.ID] = sess.Status
+	s.mu.Unlock()
+	go s.watchSession(cli, sess.ID)
+	return sess.ID, nil
+}
+
 func (s *Service) RDSessionStatus(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
