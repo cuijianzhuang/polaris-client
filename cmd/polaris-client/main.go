@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -443,26 +444,111 @@ func cmdDaemon(args []string) error {
 
 // runDaemonCore waits for an enrollment to exist (a service starts
 // at boot, usually before the user has signed in in the app) and
-// then runs the data plane until ctx ends.
+// then supervises the data plane: it rebuilds the daemon when the
+// device token rotates (re-login), parks on revocation until a
+// fresh login lands, and returns to the enrollment wait on logout.
 func runDaemonCore(ctx context.Context, dirOverride string) {
-	var dir string
-	var st *store.State
+	for ctx.Err() == nil {
+		dir, st := waitForEnrollment(ctx, dirOverride)
+		if st == nil {
+			return // shutting down
+		}
+		d := daemon.New(dir, st, log.Default())
+		d.Version = version
+		runCtx, cancel := context.WithCancel(ctx)
+		go watchDeviceToken(runCtx, dirOverride, st.DeviceToken, cancel)
+		err := d.Run(runCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		// The login changed under the running daemon (the app
+		// re-logged in, minting a new device token and revoking
+		// the one this daemon holds): rebuild with the fresh
+		// state instead of failing on the revoked token forever.
+		if _, cur, lerr := loadDir(dirOverride); lerr == nil && cur.Registered() && cur.DeviceToken != st.DeviceToken {
+			log.Printf("daemon: device token changed; restarting with the new login")
+			continue
+		}
+		if _, cur, lerr := loadDir(dirOverride); lerr != nil || cur == nil || !cur.Registered() {
+			log.Printf("daemon: enrollment removed (logout); waiting for a new login")
+			continue
+		}
+		if errors.Is(err, panel.ErrRevoked) {
+			// Revoked with no newer login on disk: park until the
+			// user logs in again in the app, and say so in the
+			// proxy status the app renders.
+			log.Printf("daemon: device revoked; waiting for a fresh login in the app")
+			_ = store.WriteProxyStatus(dir, store.ProxyStatus{
+				Configured: true,
+				Error:      "设备令牌已被吊销：请在客户端重新登录，daemon 会自动恢复",
+				UpdatedAt:  time.Now().Unix(),
+			})
+			if !waitForTokenChange(ctx, dirOverride, st.DeviceToken) {
+				return
+			}
+			continue
+		}
+		if err != nil {
+			log.Printf("daemon: %v", err)
+		}
+		return
+	}
+}
+
+// waitForEnrollment blocks until an enrolled state exists on disk
+// (a service starts long before the user first logs in), or the
+// context ends (nil state).
+func waitForEnrollment(ctx context.Context, dirOverride string) (string, *store.State) {
 	for {
-		var err error
-		dir, st, err = loadDir(dirOverride)
+		dir, st, err := loadDir(dirOverride)
 		if err == nil && st.Registered() {
-			break
+			return dir, st
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return "", nil
 		case <-time.After(15 * time.Second):
 		}
 	}
-	d := daemon.New(dir, st, log.Default())
-	d.Version = version
-	if err := d.Run(ctx); err != nil {
-		log.Printf("daemon: %v", err)
+}
+
+// watchDeviceToken cancels the running daemon when the on-disk
+// device token changes (re-login) or disappears (logout), so the
+// supervisor can rebuild or park. The daemon itself snapshots its
+// state at construction and never re-reads it — before this, a
+// re-login left the daemon holding a revoked token until the
+// service was restarted by hand (field failure, 2026-12-19).
+func watchDeviceToken(ctx context.Context, dirOverride, token string, cancel context.CancelFunc) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_, st, err := loadDir(dirOverride)
+			if err != nil || st == nil || !st.Registered() || st.DeviceToken != token {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// waitForTokenChange polls until the on-disk token differs from
+// the revoked one (and is enrolled again); false on shutdown.
+func waitForTokenChange(ctx context.Context, dirOverride, old string) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(10 * time.Second):
+		}
+		_, st, err := loadDir(dirOverride)
+		if err == nil && st != nil && st.Registered() && st.DeviceToken != old {
+			return true
+		}
 	}
 }
 
