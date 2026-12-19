@@ -123,6 +123,10 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		c, _ := arg[string](args, 2)
 		go svc.EnrollCode(p, n, c)
 		return nil, nil
+	case "Kernels":
+		return svc.Kernels(), nil
+	case "ResetSingBox":
+		return nil, svc.ResetSingBox()
 	case "Logout":
 		return nil, svc.Logout()
 	case "RDConfig":

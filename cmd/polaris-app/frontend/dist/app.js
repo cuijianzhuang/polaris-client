@@ -296,6 +296,26 @@ $("btnCode").onclick = async () => {
   $("enrollStat").textContent = "登记中…";
 };
 
+/* kernels */
+async function loadKernels() {
+  const card = $("kernelCard");
+  if (!card) return;
+  const list = A ? await call("Kernels") : [
+    { name: "sing-box", version: "1.13.5", status: "installed", detail: "sing-box version 1.13.5" },
+    { name: "WireGuard", version: "0.0.20250522", status: "builtin", detail: "wireguard-go 已编译进 daemon" },
+    { name: "OpenVPN", version: "", status: "missing", detail: "未检测到" },
+  ];
+  const label = { installed: "已安装", builtin: "内置", missing: "未安装" };
+  card.innerHTML = list.map((k) => `<div class="kv"><span class="k">${k.name}${k.version ? " " + k.version : ""}<small>${k.detail}</small></span><span class="v">${label[k.status] || k.status}${k.name === "sing-box" && k.status === "installed" ? ' <button class="btn" id="btnResetSingBox">重新下载</button>' : ""}</span></div>`).join("");
+  const b = $("btnResetSingBox");
+  if (b) b.onclick = async () => {
+    if (!(await appConfirm("删除已下载的 sing-box？daemon 下次启动代理时重新下载官方版本。"))) return;
+    await call("ResetSingBox");
+    toast("已删除，重启代理后自动重新下载");
+    loadKernels();
+  };
+}
+
 /* settings */
 function applyTheme() {
   const t = settings ? settings.theme : "system";
@@ -304,6 +324,7 @@ function applyTheme() {
 }
 async function loadSettings() {
   settings = A ? await call("Settings") : { autoStart: true, closeToTray: true, theme: "system", trayStatus: true, autoCheckUpdate: true };
+  loadKernels();
   applyTheme();
   paintSettings();
 }
