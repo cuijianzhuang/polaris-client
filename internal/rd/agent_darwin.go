@@ -72,6 +72,12 @@ func consoleUID() int {
 // is allowed; a no-op when the agent already answers. Writing
 // /Library/LaunchAgents needs root — when the daemon itself runs
 // unprivileged (dev), this reports and the caller just logs.
+// EnsureHostAgent is the cross-platform name the daemon calls;
+// on macOS it installs/bootstraps the LaunchAgent.
+func EnsureHostAgent(dir string, logf func(format string, args ...any)) error {
+	return EnsureLaunchAgent(dir, logf)
+}
+
 func EnsureLaunchAgent(dir string, logf func(format string, args ...any)) error {
 	if AgentReachable(dir) {
 		return nil

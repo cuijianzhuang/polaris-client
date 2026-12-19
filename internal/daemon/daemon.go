@@ -407,9 +407,9 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 		// agent's. Keep the agent installed+running instead —
 		// this also migrates in-app-updated installs, which
 		// never re-run the pkg postinstall.
-		if runtime.GOOS == "darwin" && cfg.AllowHost && time.Since(agentEnsured) > time.Minute {
+		if (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && cfg.AllowHost && time.Since(agentEnsured) > time.Minute {
 			agentEnsured = time.Now()
-			if err := rd.EnsureLaunchAgent(d.Dir, d.log.Printf); err != nil {
+			if err := rd.EnsureHostAgent(d.Dir, d.log.Printf); err != nil {
 				d.log.Printf("rd: host agent ensure: %v", err)
 			}
 		}
@@ -518,7 +518,7 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 		Injector:      rd.NewInjector(d.log.Printf),
 		Source:        rd.NewScreenSource(d.Dir, d.log.Printf),
 		NewHost: func() (rd.VideoSource, rd.Injector) {
-			if runtime.GOOS == "darwin" {
+			if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 				return rd.NewAgentHost(d.Dir, d.log.Printf)
 			}
 			return rd.NewScreenSource(d.Dir, d.log.Printf), rd.NewInjector(d.log.Printf)

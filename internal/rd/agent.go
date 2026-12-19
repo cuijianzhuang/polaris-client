@@ -18,16 +18,20 @@ import (
 	"time"
 )
 
-// The macOS host agent: capture and injection must run inside the
-// console user's GUI (Aqua) session. A root LaunchDaemon has no
-// WindowServer connection and is not the TCC subject the user can
-// meaningfully grant — avfoundation there produces no frames (the
-// 2026-12-20 field failure: media connected, zero packets, black
-// viewer). So on macOS the daemon delegates hosting to a per-user
-// LaunchAgent running this same binary as `rd-agent`; the agent
-// owns ffmpeg capture + CGEvent injection and streams access
-// units back to the daemon over a unix socket in the state dir.
-// Other platforms capture in-process and never start an agent.
+// The user-session host agent: capture and injection must run
+// inside the console user's GUI session. On macOS a root
+// LaunchDaemon has no WindowServer connection and is not the TCC
+// subject the user can meaningfully grant — avfoundation there
+// produces no frames (the 2026-12-20 field failure: media
+// connected, zero packets, black viewer). On Windows the SYSTEM
+// service sits in session 0, where gdigrab captures a blank
+// desktop and SendInput never reaches the user. So on both, the
+// daemon delegates hosting to this same binary running as
+// `rd-agent` in the user session (LaunchAgent on macOS, spawned
+// by the service into the console session on Windows); the agent
+// owns ffmpeg capture + input injection and streams access units
+// back to the daemon over a unix socket in the state dir. Linux
+// captures in-process and never starts an agent.
 //
 // Wire protocol (one connection per session):
 //   daemon -> agent: one JSON hello line {"token": "..."}
