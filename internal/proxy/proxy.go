@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -195,7 +196,30 @@ func FindSingBox(dir, explicit string) (string, error) {
 	if p, err := exec.LookPath("sing-box"); err == nil {
 		return p, nil
 	}
+	// GUI apps and launchd services run with a minimal PATH that
+	// misses package-manager locations (Homebrew above all) — probe
+	// them explicitly so the app and the daemon agree on "installed".
+	for _, d := range wellKnownBinDirs() {
+		cand := filepath.Join(d, name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand, nil
+		}
+	}
 	return "", fmt.Errorf("sing-box binary not found: put it in %s or on PATH (the daemon downloads the pinned release automatically)", filepath.Join(dir, "bin"))
+}
+
+// wellKnownBinDirs lists package-manager and system locations that
+// a minimal-PATH process (GUI app, launchd/systemd service) would
+// otherwise miss.
+func wellKnownBinDirs() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+	case "windows":
+		return []string{`C:\Program Files\sing-box`}
+	default:
+		return []string{"/usr/local/bin", "/usr/local/sbin", "/snap/bin"}
+	}
 }
 
 // Runner supervises one sing-box child process.
