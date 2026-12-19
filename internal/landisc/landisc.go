@@ -1,5 +1,5 @@
 // Package landisc is the client's independent LAN discovery: every
-// enrolled daemon periodically broadcasts a small signed-identity
+// enrolled daemon periodically broadcasts a small signed
 // announcement on the local network and listens for the same from
 // other Polaris clients. Discovery works with no panel round-trip —
 // the panel may be unreachable and same-LAN devices still find
@@ -9,17 +9,28 @@
 // entitlement gates, and the announcement carries no secrets (the
 // device ID, name, account name and the WireGuard public key's
 // fingerprint — the same identity data the panel already shows
-// entitled users). A forged announcement can at worst fake a
-// presence entry; every real connection still has to pass the
-// cryptographic handshakes.
+// entitled users).
+//
+// Announcements are Ed25519-signed with a per-install key and
+// receivers pin deviceID → signing key on first sight (TOFU):
+// after that, unsigned announcements for the device and ones
+// signed by a different key are dropped, so a LAN neighbor cannot
+// impersonate a known device's presence. A pin unseen for 24 h
+// yields to a new key (reinstall). First-contact spoofing remains
+// possible in principle; every real connection still has to pass
+// the panel gates and cryptographic handshakes.
 package landisc
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -45,6 +56,44 @@ type Announcement struct {
 	PublicKey   string   `json:"publicKey"`
 	Addrs       []string `json:"addrs,omitempty"`
 	TS          int64    `json:"ts"`
+	// SignPub/Sig: Ed25519 signing identity (base64). Absent on
+	// pre-signing clients; receivers accept those only until the
+	// device is pinned to a key.
+	SignPub string `json:"signPub,omitempty"`
+	Sig     string `json:"sig,omitempty"`
+}
+
+// Pin is a remembered deviceID → signing-key binding.
+type Pin struct {
+	SignPub  string `json:"signPub"`
+	LastSeen int64  `json:"lastSeen"` // unix seconds
+}
+
+// pinYieldAfter is how long a pin must be unseen before a
+// different key for the same device is accepted (reinstall).
+const pinYieldAfter = 24 * time.Hour
+
+func (a *Announcement) signedBytes() []byte {
+	return []byte(strings.Join([]string{
+		"polaris-lan-v1", a.DeviceID, a.DeviceName, a.Username,
+		a.UserID, a.Fingerprint, a.PublicKey,
+		strings.Join(a.Addrs, ","), strconv.FormatInt(a.TS, 10),
+	}, "\n"))
+}
+
+// verify checks the announcement signature; unsigned reports
+// (false, false), signed-and-valid (true, true),
+// signed-but-invalid (true, false).
+func (a *Announcement) verify() (signed, ok bool) {
+	if a.SignPub == "" && a.Sig == "" {
+		return false, false
+	}
+	pub, err1 := base64.StdEncoding.DecodeString(a.SignPub)
+	sig, err2 := base64.StdEncoding.DecodeString(a.Sig)
+	if err1 != nil || err2 != nil || len(pub) != ed25519.PublicKeySize {
+		return true, false
+	}
+	return true, ed25519.Verify(ed25519.PublicKey(pub), a.signedBytes(), sig)
 }
 
 // Peer is one discovered device as the receiver sees it.
@@ -64,6 +113,9 @@ func valid(a *Announcement) bool {
 	if len(a.Fingerprint) > 128 || len(a.PublicKey) > 64 {
 		return false
 	}
+	if len(a.SignPub) > 64 || len(a.Sig) > 128 || len(a.Addrs) > 16 {
+		return false
+	}
 	return true
 }
 
@@ -71,6 +123,15 @@ func valid(a *Announcement) bool {
 func Marshal(a Announcement) ([]byte, error) {
 	a.V = 1
 	a.TS = time.Now().Unix()
+	return json.Marshal(a)
+}
+
+// MarshalSigned renders and Ed25519-signs an announcement.
+func MarshalSigned(a Announcement, priv ed25519.PrivateKey) ([]byte, error) {
+	a.V = 1
+	a.TS = time.Now().Unix()
+	a.SignPub = base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
+	a.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, a.signedBytes()))
 	return json.Marshal(a)
 }
 
@@ -89,15 +150,40 @@ func Parse(data []byte) (*Announcement, error) {
 // Service tracks peers heard on the LAN.
 type Service struct {
 	selfID string
+	signer ed25519.PrivateKey // nil = announce unsigned (tests)
 
 	mu    sync.Mutex
 	peers map[string]*Peer
+	pins  map[string]Pin
 }
 
 // New starts an empty discovery table for the given own device ID
 // (own announcements are ignored).
 func New(selfID string) *Service {
-	return &Service{selfID: selfID, peers: map[string]*Peer{}}
+	return &Service{selfID: selfID, peers: map[string]*Peer{}, pins: map[string]Pin{}}
+}
+
+// SetSigner makes Run sign announcements with priv.
+func (s *Service) SetSigner(priv ed25519.PrivateKey) { s.signer = priv }
+
+// SetPins seeds remembered deviceID → signing-key bindings.
+func (s *Service) SetPins(pins map[string]Pin) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, p := range pins {
+		s.pins[id] = p
+	}
+}
+
+// Pins snapshots the current bindings for persistence.
+func (s *Service) Pins() map[string]Pin {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Pin, len(s.pins))
+	for id, p := range s.pins {
+		out[id] = p
+	}
+	return out
 }
 
 // Observe folds one received datagram into the table; it reports
@@ -107,8 +193,24 @@ func (s *Service) Observe(data []byte, fromIP string, now time.Time) bool {
 	if err != nil || a.DeviceID == s.selfID {
 		return false
 	}
+	signed, sigOK := a.verify()
+	if signed && !sigOK {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if pin, pinned := s.pins[a.DeviceID]; pinned {
+		fresh := now.Unix()-pin.LastSeen < int64(pinYieldAfter/time.Second)
+		if !signed && fresh {
+			return false // downgrade spoof of a known-signed device
+		}
+		if signed && a.SignPub != pin.SignPub && fresh {
+			return false // impersonation of a known device
+		}
+	}
+	if signed {
+		s.pins[a.DeviceID] = Pin{SignPub: a.SignPub, LastSeen: now.Unix()}
+	}
 	p, ok := s.peers[a.DeviceID]
 	if !ok {
 		s.peers[a.DeviceID] = &Peer{Announcement: *a, FromAddr: fromIP, LastSeen: now}
@@ -227,7 +329,13 @@ func (s *Service) Run(ctx context.Context, self Announcement, onChange func()) e
 
 	announce := func() {
 		self.Addrs = LocalIPv4s()
-		data, err := Marshal(self)
+		var data []byte
+		var err error
+		if s.signer != nil {
+			data, err = MarshalSigned(self, s.signer)
+		} else {
+			data, err = Marshal(self)
+		}
 		if err != nil {
 			return
 		}

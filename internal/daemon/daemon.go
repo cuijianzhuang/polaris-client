@@ -1141,6 +1141,12 @@ func (d *Daemon) runLANDiscovery(ctx context.Context) {
 		return
 	}
 	svc := landisc.New(st.DeviceID)
+	if key, err := store.LoadOrCreateLANSignKey(d.Dir); err == nil {
+		svc.SetSigner(key)
+	} else {
+		d.log.Printf("lan discovery: sign key: %v (announcing unsigned)", err)
+	}
+	svc.SetPins(store.ReadLANPins(d.Dir))
 	self := landisc.Announcement{
 		DeviceID:    st.DeviceID,
 		DeviceName:  st.DeviceName,
@@ -1162,6 +1168,7 @@ func (d *Daemon) runLANDiscovery(ctx context.Context) {
 			})
 		}
 		_ = store.WriteLANPeers(d.Dir, out)
+		_ = store.WriteLANPins(d.Dir, svc.Pins())
 	}
 	if err := svc.Run(ctx, self, write); err != nil && ctx.Err() == nil {
 		d.log.Printf("lan discovery: %v", err)
