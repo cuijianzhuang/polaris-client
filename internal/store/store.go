@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -321,7 +322,140 @@ func SuspendedPath(dir string) string { return filepath.Join(dir, "suspended") }
 // optional auth-user-pass credentials file. Presence of the
 // profile is what enables the module.
 func OVPNProfilePath(dir string) string { return filepath.Join(dir, "ovpn-profile.ovpn") }
-func OVPNAuthPath(dir string) string    { return filepath.Join(dir, "ovpn-auth.txt") }
+
+// --- OpenVPN multi-profile store ---------------------------------
+//
+// Historically the client held exactly one profile
+// (ovpn-profile.ovpn) chosen by overwriting the file — with
+// several OpenVPN inbounds there was no way to switch. Profiles
+// now live by name under ovpn-profiles/<name>.ovpn with an
+// ovpn-selected marker; the legacy single file migrates to the
+// name "default" on first use. The auth file stays shared: the
+// VPN username/password are per-account, not per-inbound.
+
+func OVPNProfilesDir(dir string) string { return filepath.Join(dir, "ovpn-profiles") }
+
+func ovpnSelectedPath(dir string) string { return filepath.Join(dir, "ovpn-selected") }
+
+// ValidOVPNProfileName keeps profile names to safe file names.
+func ValidOVPNProfileName(name string) bool {
+	if name == "" || len(name) > 64 || strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func OVPNProfileFile(dir, name string) string {
+	return filepath.Join(OVPNProfilesDir(dir), name+".ovpn")
+}
+
+// MigrateLegacyOVPNProfile moves the single legacy profile into
+// the profiles directory as "default". No-op once any named
+// profile exists.
+func MigrateLegacyOVPNProfile(dir string) {
+	if names := ListOVPNProfiles(dir); len(names) > 0 {
+		return
+	}
+	legacy := OVPNProfilePath(dir)
+	if _, err := os.Stat(legacy); err != nil {
+		return
+	}
+	if err := os.MkdirAll(OVPNProfilesDir(dir), 0o755); err != nil {
+		return
+	}
+	_ = os.Rename(legacy, OVPNProfileFile(dir, "default"))
+}
+
+// ListOVPNProfiles returns the stored profile names, sorted.
+func ListOVPNProfiles(dir string) []string {
+	entries, err := os.ReadDir(OVPNProfilesDir(dir))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".ovpn") {
+			continue
+		}
+		out = append(out, strings.TrimSuffix(e.Name(), ".ovpn"))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SaveOVPNProfile stores (or replaces) one named profile, 0600.
+func SaveOVPNProfile(dir, name string, raw []byte) error {
+	if !ValidOVPNProfileName(name) {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	if err := os.MkdirAll(OVPNProfilesDir(dir), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(OVPNProfileFile(dir, name), raw, 0o600)
+}
+
+// DeleteOVPNProfile removes one profile; deleting the selected one
+// clears the selection (the resolver then falls back to the first
+// remaining profile).
+func DeleteOVPNProfile(dir, name string) error {
+	if !ValidOVPNProfileName(name) {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	if err := os.Remove(OVPNProfileFile(dir, name)); err != nil {
+		return err
+	}
+	if raw, err := os.ReadFile(ovpnSelectedPath(dir)); err == nil && strings.TrimSpace(string(raw)) == name {
+		_ = os.Remove(ovpnSelectedPath(dir))
+	}
+	return nil
+}
+
+// SelectedOVPNProfile resolves the effective profile: the explicit
+// selection when it still exists, else the first stored profile.
+func SelectedOVPNProfile(dir string) string {
+	names := ListOVPNProfiles(dir)
+	if len(names) == 0 {
+		return ""
+	}
+	if raw, err := os.ReadFile(ovpnSelectedPath(dir)); err == nil {
+		sel := strings.TrimSpace(string(raw))
+		for _, n := range names {
+			if n == sel {
+				return sel
+			}
+		}
+	}
+	return names[0]
+}
+
+// SetSelectedOVPNProfile pins the profile the daemon connects with.
+func SetSelectedOVPNProfile(dir, name string) error {
+	for _, n := range ListOVPNProfiles(dir) {
+		if n == name {
+			return os.WriteFile(ovpnSelectedPath(dir), []byte(name), 0o644)
+		}
+	}
+	return fmt.Errorf("no such OpenVPN profile %q", name)
+}
+
+// ActiveOVPNProfilePath is the profile the daemon should run: the
+// selected named profile, or the legacy single file when named
+// profiles have not been migrated yet.
+func ActiveOVPNProfilePath(dir string) (string, bool) {
+	if sel := SelectedOVPNProfile(dir); sel != "" {
+		return OVPNProfileFile(dir, sel), true
+	}
+	if _, err := os.Stat(OVPNProfilePath(dir)); err == nil {
+		return OVPNProfilePath(dir), true
+	}
+	return "", false
+}
+func OVPNAuthPath(dir string) string { return filepath.Join(dir, "ovpn-auth.txt") }
 
 // Suspended reports whether the user asked to disconnect.
 func Suspended(dir string) bool {

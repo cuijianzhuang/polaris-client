@@ -6,7 +6,6 @@
 package appui
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -86,7 +85,7 @@ func LoadSnapshot(dir string) Snapshot {
 		v.AccountExpiresAt = me.AccountExpiresAt
 		v.RDEntitled = me.RemoteDesktop
 	}
-	if _, err := os.Stat(store.OVPNProfilePath(dir)); err == nil {
+	if _, ok := store.ActiveOVPNProfilePath(dir); ok {
 		v.OVPN = true
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "mesh-status-*.json"))

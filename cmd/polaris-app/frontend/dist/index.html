@@ -85,6 +85,15 @@
         <div class="kv"><span class="k">允许局域网连接<small>系统代理模式下监听 0.0.0.0:2080，同网段设备可借道本机</small></span><span class="sw" id="swProxyLAN"></span></div>
         <div class="kv"><span class="k">防回环</span><span class="v">TUN 模式下自动排除组网网段与节点/面板地址</span></div>
       </div>
+      <div class="gap"></div>
+      <div class="card">
+        <div class="kv"><span class="k"><b>OpenVPN 配置</b><small>多个入站各存一份 .ovpn，切换后 daemon 自动用新配置重连；凭据（用户名/密码）在各配置间共用</small></span></div>
+        <div id="ovpnList"></div>
+        <div class="kv"><span class="k">导入新配置</span><span class="v" style="display:flex;gap:8px;align-items:center">
+          <input id="ovpnName" class="txt" placeholder="名称（如 tokyo）" style="width:150px" autocomplete="off" spellcheck="false">
+          <button class="btn" id="btnOvpnSave">保存并使用</button></span></div>
+        <textarea id="ovpnContent" class="txt" rows="4" placeholder="把 .ovpn 文件内容粘贴到这里" style="width:100%;margin-top:8px" spellcheck="false"></textarea>
+      </div>
     </div>
 
     <!-- 远程桌面 -->
