@@ -120,7 +120,7 @@ commands:
   ovpn        OpenVPN access: set-profile <file> | list | use <name> | remove [name] | set-auth | status
   ui          open the local web console (loopback only)
   rd          remote desktop: config | hosts | connect | respond | sessions
-  rd-agent    macOS user-session host agent (capture+inject; run by LaunchAgent)
+  rd-agent    user-session host agent (capture+inject; run by LaunchAgent/service)
   node        node selection: list | use <tag|id> | auto (default: all nodes)
   version     print the build batch`)
 }
@@ -1137,10 +1137,11 @@ func cmdLAN(args []string) error {
 	return nil
 }
 
-// cmdRDAgent runs the macOS user-session host agent: capture and
+// cmdRDAgent runs the user-session host agent: capture and
 // injection inside the console user's GUI session, serving the
-// root daemon over a unix socket (see internal/rd/agent.go). The
-// LaunchAgent plist starts it at login; it also publishes its own
+// daemon over a unix socket (see internal/rd/agent.go). macOS
+// starts it via LaunchAgent at login, the Windows service spawns
+// it into the console session; on macOS it also publishes its own
 // TCC probe for the app's permission guidance — it, not the root
 // daemon and not the desktop app, is the grant subject.
 func cmdRDAgent(args []string) error {

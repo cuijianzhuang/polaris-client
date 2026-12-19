@@ -128,6 +128,15 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   postinstall，daemon 在「允许被控」时自愈安装/拉起（每分钟
   探活一次），存量安装升级后自动迁移。没登录桌面时宿主不
   运行，主控会收到明确报错而不是黑屏。
+- **Windows 被控宿主（用户会话 agent）**：同一结构——SYSTEM
+  服务在 session 0，gdigrab 在那里抓到的是空白桌面、SendInput
+  也进不了交互会话。daemon 在「允许被控」时把同一二进制
+  `rd-agent` 拉进当前控制台会话（WTSQueryUserToken +
+  CreateProcessAsUser，winsta0\default），agent 在用户会话内
+  抓屏（ffmpeg gdigrab）与注入，经状态目录 unix socket
+  （AF_UNIX，令牌鉴权）回传画面帧。存活以 socket 探活为准：
+  注销后 agent 随会话退出，下一次探活自动在新登录会话重拉；
+  无人登录时明确报错，登录界面被控不在 v1 范围。
 - **主控查看器同源服务**：查看器页经应用
   自身 asset handler 同源服务（`/rd-viewer/`）——回环
   `http://127.0.0.1` iframe 在 macOS WKWebView 里被 ATS/混合
