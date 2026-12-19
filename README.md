@@ -126,7 +126,13 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   （polaris-app，即定稿 UI）与 CLI/daemon：Windows 开始菜单与
   桌面快捷方式指向桌面应用（Web 控制台入口保留在程序组里）；
   macOS .pkg 把 PolarisClient.app 装到 /Applications、CLI 装到
-  /usr/local/bin；Linux amd64 的 .deb/.rpm 把 polaris-app 装到
+  /usr/local/bin，并由 postinstall 注册 LaunchDaemon
+  （com.cuijianzhuang.polaris-client，开机自启、状态目录指向当前
+  控制台用户的 Application Support，与桌面应用共用登记状态）——
+  桌面应用本身不跑数据面，没有 daemon 时组网/代理都不会连接；
+  daemon 在未登记时等待登记出现、不再直接退出。卸载 daemon：
+  `sudo launchctl bootout system/com.cuijianzhuang.polaris-client`
+  并删除 /Library/LaunchDaemons 下的同名 plist；Linux amd64 的 .deb/.rpm 把 polaris-app 装到
   /usr/bin 并带应用菜单入口（arm64 暂只有 CLI，桌面应用仍可从
   Release 的独立 polaris-app 压缩包取）。
 - **桌面应用（polaris-app）**：Wails v3 + 系统 WebView 实现，界面就是

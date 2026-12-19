@@ -423,12 +423,26 @@ func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	dirF := dirFlag(fs)
 	_ = fs.Parse(args)
-	dir, st, err := loadDir(*dirF)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A service-managed daemon starts at boot, usually BEFORE the
+	// user has enrolled in the app. Exiting on missing state would
+	// leave the client permanently inert (the app alone runs no data
+	// plane), so wait for the enrollment to appear instead.
+	var dir string
+	var st *store.State
+	for {
+		var err error
+		dir, st, err = loadDir(*dirF)
+		if err == nil && st.Registered() {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(15 * time.Second):
+		}
+	}
 	d := daemon.New(dir, st, log.Default())
 	d.Version = version
 	if err := d.Run(ctx); err != nil {
