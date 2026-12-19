@@ -295,6 +295,85 @@ func ProxyRulesStamp(dir string) string {
 	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
 }
 
+// RDSettingsStatus is the daemon's report of the last attempt to
+// sync the RD host settings (allowHost/consentMode) to the panel,
+// written to rd-settings-status.json. A rejected sync (e.g. the
+// panel's 400 "无人值守模式需要先设置访问密码") previously existed
+// only in the daemon log while the app showed the setting as if
+// it had taken effect.
+type RDSettingsStatus struct {
+	Error     string `json:"error,omitempty"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+func rdSettingsStatusPath(dir string) string {
+	return filepath.Join(dir, "rd-settings-status.json")
+}
+
+func WriteRDSettingsStatus(dir string, st RDSettingsStatus) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	p := rdSettingsStatusPath(dir)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	_ = os.Chmod(p, 0o644)
+	return nil
+}
+
+func ReadRDSettingsStatus(dir string) (RDSettingsStatus, bool) {
+	raw, err := os.ReadFile(rdSettingsStatusPath(dir))
+	if err != nil {
+		return RDSettingsStatus{}, false
+	}
+	var st RDSettingsStatus
+	if json.Unmarshal(raw, &st) != nil {
+		return RDSettingsStatus{}, false
+	}
+	return st, true
+}
+
+// RDPermissions is the daemon's probe of the macOS TCC grants
+// capture/injection need (rd-permissions.json). Subject is the
+// daemon executable path — the object the user must authorize in
+// System Settings, which is not the desktop app.
+type RDPermissions struct {
+	Supported       bool   `json:"supported"`
+	ScreenRecording bool   `json:"screenRecording"`
+	Accessibility   bool   `json:"accessibility"`
+	Subject         string `json:"subject,omitempty"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
+func rdPermissionsPath(dir string) string { return filepath.Join(dir, "rd-permissions.json") }
+
+func WriteRDPermissions(dir string, st RDPermissions) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	p := rdPermissionsPath(dir)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	_ = os.Chmod(p, 0o644)
+	return nil
+}
+
+func ReadRDPermissions(dir string) (RDPermissions, bool) {
+	raw, err := os.ReadFile(rdPermissionsPath(dir))
+	if err != nil {
+		return RDPermissions{}, false
+	}
+	var st RDPermissions
+	if json.Unmarshal(raw, &st) != nil {
+		return RDPermissions{}, false
+	}
+	return st, true
+}
+
 func proxyStatusPath(dir string) string { return filepath.Join(dir, "proxy-status.json") }
 
 // WriteProxyStatus persists the report with app-readable

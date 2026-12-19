@@ -416,6 +416,23 @@ func (s *Service) SetRDTempCode() (string, error) {
 	return code, nil
 }
 
+// OpenRDSettingsPane opens the macOS System Settings privacy
+// pane for a missing TCC grant ("screen" | "accessibility").
+// The grant target is the daemon binary (snapshot.rdPermSubject),
+// not this app; the UI says so next to the buttons.
+func (s *Service) OpenRDSettingsPane(pane string) error {
+	var u string
+	switch pane {
+	case "screen":
+		u = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+	case "accessibility":
+		u = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+	default:
+		return fmt.Errorf("unknown settings pane %q", pane)
+	}
+	return openURL(u)
+}
+
 func (s *Service) Pending() []string { return PendingSessions(s.Dir) }
 
 func (s *Service) RespondPending(sessionID string, accept bool) error {
@@ -657,8 +674,24 @@ func (s *Service) RDConnect(hostUserID, hostDeviceID, credential string) (string
 	return sess.ID, nil
 }
 
+// rdTerminalStatus reports whether a panel session status ends
+// the session. "timeout" (consent window closed) and
+// "terminated" are terminal too — missing them left the
+// controller polling a dead session forever.
+func rdTerminalStatus(status string) bool {
+	switch status {
+	case "rejected", "ended", "expired", "timeout", "terminated":
+		return true
+	}
+	return false
+}
+
 func (s *Service) watchSession(cli *panel.Client, id string) {
-	deadline := time.Now().Add(3 * time.Minute)
+	// Keep watching past "accepted"/"active": returning there
+	// froze the controller's view at active, so a host-side
+	// timeout/end never reached the UI and the viewer sat black
+	// on "正在建立画面" while the panel had closed the session.
+	deadline := time.Now().Add(12 * time.Hour)
 	since := ""
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -674,8 +707,7 @@ func (s *Service) watchSession(cli *panel.Client, id string) {
 				s.mu.Lock()
 				s.sessions[id] = ev.Session.Status
 				s.mu.Unlock()
-				switch ev.Session.Status {
-				case "active", "rejected", "ended", "expired":
+				if rdTerminalStatus(ev.Session.Status) {
 					return
 				}
 			}

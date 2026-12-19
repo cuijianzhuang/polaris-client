@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -22,10 +24,11 @@ import (
 // forwards the page's input events back over the session's input
 // channel.
 type rdViewer struct {
-	sess *rd.Session
-	pc   *webrtc.PeerConnection
-	srv  *http.Server
-	id   string
+	sess    *rd.Session
+	pc      *webrtc.PeerConnection
+	srv     *http.Server
+	id      string
+	packets atomic.Int64 // host RTP packets forwarded to the page
 }
 
 // OpenRDViewer dials the media session for an accepted panel
@@ -92,6 +95,7 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 		}
 	}()
 
+	v := &rdViewer{pc: pc, id: sessionID}
 	sess, err := rd.DialSessionWithTrack(ctx,
 		fmt.Sprintf("%s:%d", hostAddr, rd.HandshakePort),
 		sessionID, st.DeviceID, st.PrivateKey, hostPub, []string{selfIP},
@@ -102,14 +106,20 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 					if err != nil {
 						return
 					}
+					// Counted here (the default drain is replaced
+					// by this forwarder) so /status can tell
+					// "connected, zero frames" from a live picture.
+					v.packets.Add(1)
 					_ = localTrack.WriteRTP(pkt)
 				}
 			}()
 		})
 	if err != nil {
 		_ = pc.Close()
+		log.Printf("rd: session %s media dial failed: %v", sessionID, err)
 		return "", err
 	}
+	log.Printf("rd: session %s media connected to host %s, viewer bridge starting", sessionID, hostAddr)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 			var ev rd.InputEvent
@@ -120,8 +130,18 @@ func (s *Service) OpenRDViewer(sessionID, hostDeviceID string) (string, error) {
 	})
 	_ = cli.RDReportSession(ctx, sessionID, "wg-relay")
 
-	v := &rdViewer{sess: sess, pc: pc, id: sessionID}
+	v.sess = sess
 	mux := http.NewServeMux()
+	// The page polls this until the first frame: host capture
+	// errors and a zero packet count turn an infinite black
+	// viewer into an explicit message.
+	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"packets":   v.packets.Load(),
+			"hostError": sess.HostError(),
+		})
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

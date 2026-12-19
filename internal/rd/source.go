@@ -1,6 +1,7 @@
 package rd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -90,8 +92,14 @@ func encoderArgs(enc string) []string {
 		return []string{"-preset", "veryfast"}
 	case "h264_amf":
 		return []string{"-usage", "ultralowlatency"}
-	default: // libx264
+	case "h264_videotoolbox":
+		// libx264's -preset/-tune are not videotoolbox options;
+		// realtime is its low-latency switch.
+		return []string{"-realtime", "1"}
+	case "libx264":
 		return []string{"-preset", "ultrafast", "-tune", "zerolatency"}
+	default:
+		return nil
 	}
 }
 
@@ -174,6 +182,11 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	args = append(args, "-pix_fmt", "yuv420p", "-g", "30", "-bf", "0", "-f", "h264", "pipe:1")
 	s.logf("rd: screen capture via ffmpeg (%s)", enc)
 	cmd := exec.CommandContext(ctx, bin, args...)
+	// Keep ffmpeg's stderr tail: without it a permission or
+	// device failure reads as a bare "exit status 1" in the log
+	// and the controller just sees black.
+	stderr := &tailBuffer{max: 2048}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -201,10 +214,42 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	if ctx.Err() != nil {
 		return nil // stopped on purpose
 	}
+	tail := strings.TrimSpace(stderr.String())
 	if werr != nil {
+		if tail != "" {
+			return fmt.Errorf("ffmpeg capture: %w: %s", werr, tail)
+		}
 		return fmt.Errorf("ffmpeg capture: %w", werr)
 	}
+	if tail != "" {
+		return fmt.Errorf("ffmpeg capture ended: %s", tail)
+	}
 	return fmt.Errorf("ffmpeg capture ended")
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.Write(p)
+	if t.buf.Len() > t.max {
+		b := t.buf.Bytes()
+		t.buf.Reset()
+		t.buf.Write(b[len(b)-t.max:])
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
 }
 
 func (s *FFmpegSource) logf(format string, args ...any) {

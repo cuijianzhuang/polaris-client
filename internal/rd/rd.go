@@ -133,6 +133,15 @@ type InputEvent struct {
 	DisplayID string `json:"displayId,omitempty"`
 }
 
+// StatusEvent is a host→controller message on the same data
+// channel: capture failures (ffmpeg missing, no Screen Recording
+// grant, encoder death) otherwise leave the controller staring at
+// a black viewer with the session looking healthy.
+type StatusEvent struct {
+	Type  string `json:"type"` // always "status"
+	Error string `json:"error,omitempty"`
+}
+
 // Injector applies input events on the host. NewInjector
 // picks the platform implementation; LogInjector only logs.
 type Injector interface {
