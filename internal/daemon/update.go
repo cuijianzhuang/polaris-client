@@ -21,6 +21,13 @@ func (d *Daemon) watchUpdateRequests(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-d.updateWake:
+			req, ok := store.ReadUpdateRequest(d.Dir)
+			if !ok {
+				continue
+			}
+			_ = os.Remove(store.UpdateRequestPath(d.Dir))
+			d.performUpdate(ctx, req)
 		case <-t.C:
 			req, ok := store.ReadUpdateRequest(d.Dir)
 			if !ok {

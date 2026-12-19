@@ -153,13 +153,16 @@ func (d *Daemon) serveStatusSocket(ctx context.Context) {
 			if err != nil {
 				return
 			}
-			var req struct {
-				Method string `json:"method"`
-			}
-			if json.Unmarshal(line, &req) != nil || req.Method != "status" {
+			var cmd store.Command
+			if json.Unmarshal(line, &cmd) != nil {
 				return
 			}
-			raw, _ := json.Marshal(d.hub.snapshot())
+			if cmd.Method == "status" {
+				raw, _ := json.Marshal(d.hub.snapshot())
+				_, _ = conn.Write(append(raw, '\n'))
+				return
+			}
+			raw, _ := json.Marshal(d.handleCommand(cmd))
 			_, _ = conn.Write(append(raw, '\n'))
 		}(conn)
 	}

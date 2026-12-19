@@ -41,11 +41,17 @@ type Daemon struct {
 	Client *panel.Client
 	// Version is the running client's version (set by main); the
 	// update watcher compares it against the panel feed.
-	Version string
-	log     *log.Logger
-	hub     *statusHub
-	rdPerms atomic.Value // [3]bool{input, clipboard, file}, refreshed by runRDHost
-	nat     atomic.Value // string: cone | symmetric | unknown
+	Version    string
+	log        *log.Logger
+	hub        *statusHub
+	rdPerms    atomic.Value // [3]bool{input, clipboard, file}, refreshed by runRDHost
+	cmdToken   string
+	proxyWake  chan struct{}
+	meshWake   chan struct{}
+	ovpnWake   chan struct{}
+	rdWake     chan struct{}
+	updateWake chan struct{}
+	nat        atomic.Value // string: cone | symmetric | unknown
 }
 
 // NATType returns the last NAT classification (STUN probe),
@@ -82,16 +88,22 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 		logger = log.Default()
 	}
 	return &Daemon{
-		Dir:    dir,
-		State:  st,
-		Client: panel.New(store.EffectivePanelURL(st), st.DeviceToken),
-		log:    logger,
+		Dir:        dir,
+		State:      st,
+		Client:     panel.New(store.EffectivePanelURL(st), st.DeviceToken),
+		log:        logger,
+		proxyWake:  make(chan struct{}, 1),
+		meshWake:   make(chan struct{}, 1),
+		ovpnWake:   make(chan struct{}, 1),
+		rdWake:     make(chan struct{}, 1),
+		updateWake: make(chan struct{}, 1),
 	}
 }
 
 // Run blocks until ctx ends or the panel revokes the device.
 func (d *Daemon) Run(ctx context.Context) error {
 	d.hub = newStatusHub(d.Version)
+	d.initCommandToken()
 	go d.serveStatusSocket(ctx)
 	// Heal a root-owned 0700 bin/ from older builds so the desktop
 	// app (running as the user) can see and manage the kernels.
@@ -155,7 +167,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 func (d *Daemon) runProxy(ctx context.Context) {
 	for ctx.Err() == nil {
 		if store.Suspended(d.Dir) {
-			if !sleepCtx(ctx, 3*time.Second) {
+			if !sleepWake(ctx, 3*time.Second, d.proxyWake) {
 				return
 			}
 			continue
@@ -192,6 +204,9 @@ func (d *Daemon) runProxy(ctx context.Context) {
 			for {
 				select {
 				case <-subCtx.Done():
+					return
+				case <-d.proxyWake:
+					cancel()
 					return
 				case <-t.C:
 					if store.ProxyMode(d.Dir) != mode || store.Suspended(d.Dir) || store.ProxyAllowLAN(d.Dir) != lan || store.ProxyRulesStamp(d.Dir) != rulesStamp {
@@ -469,7 +484,7 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 			started = true
 			go d.rdHostLoop(ctx, cfgFn)
 		}
-		if !sleepCtx(ctx, 15*time.Second) {
+		if !sleepWake(ctx, 15*time.Second, d.rdWake) {
 			return
 		}
 	}
@@ -1143,6 +1158,21 @@ func lanCandidates(port int) []panel.EndpointCandidate {
 		}
 	}
 	return out
+}
+
+// sleepWake is sleepCtx that also returns early when a command
+// wakes the loop.
+func sleepWake(ctx context.Context, d time.Duration, wakeCh chan struct{}) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wakeCh:
+		return true
+	case <-t.C:
+		return true
+	}
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
