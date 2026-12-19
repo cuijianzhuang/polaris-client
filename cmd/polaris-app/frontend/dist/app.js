@@ -130,7 +130,12 @@ async function call(name, ...args) {
 
 async function refresh() {
   const s = A ? await call("Snapshot") : MOCK;
-  if (s) { snap = s; render(); }
+  if (s) { snap = s; render();
+    const sd = $("setDaemon");
+    if (sd) sd.textContent = snap.daemonOnline
+      ? "运行中" + (snap.daemonVersion ? " · " + snap.daemonVersion : "") + " · 实时"
+      : "未连接（状态来自文件，可能滞后）";
+  }
   const pend = A ? await call("Pending") : (window.__mockPending || []);
   renderPending(pend || []);
   paintHostBanner();

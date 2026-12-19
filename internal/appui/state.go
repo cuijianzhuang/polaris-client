@@ -65,6 +65,12 @@ type Snapshot struct {
 	// with a disconnect button.
 	RDHostSessions []store.RDHostSession `json:"rdHostSessions"`
 
+	// DaemonOnline/DaemonVersion come from the daemon status
+	// socket; false means the snapshot fell back to status files
+	// (daemon down or older than the socket).
+	DaemonOnline  bool   `json:"daemonOnline"`
+	DaemonVersion string `json:"daemonVersion,omitempty"`
+
 	// EnrollStatus is filled in by Service (last login attempt).
 	EnrollStatus string `json:"enrollStatus,omitempty"`
 }
@@ -127,6 +133,44 @@ func LoadSnapshot(dir string) Snapshot {
 	sort.Slice(v.Mesh, func(i, j int) bool { return v.Mesh[i].Tag < v.Mesh[j].Tag })
 	if v.Mesh == nil {
 		v.Mesh = []store.MeshStatus{}
+	}
+	// Live daemon status over the socket wins over the files
+	// above: no polling lag, no half-written reads. Fields the
+	// daemon has not published yet keep their file values.
+	if ds, ok := store.QueryDaemonStatus(dir); ok {
+		v.DaemonOnline = true
+		v.DaemonVersion = ds.Version
+		if len(ds.Mesh) > 0 {
+			v.Mesh = ds.Mesh
+		}
+		if ds.Proxy != nil {
+			v.ProxySet = ds.Proxy.Configured || v.ProxySet
+			v.ProxyRunning = ds.Proxy.Running
+			v.ProxyError = ds.Proxy.Error
+		}
+		if ds.RDHostSessions != nil {
+			v.RDHostSessions = ds.RDHostSessions
+		}
+		if ds.RDSettings != nil {
+			v.RDSyncError = ds.RDSettings.Error
+		}
+		if ds.RDPermissions != nil && ds.RDPermissions.Supported {
+			v.RDPermSupported = true
+			v.RDScreenRecording = ds.RDPermissions.ScreenRecording
+			v.RDAccessibility = ds.RDPermissions.Accessibility
+			v.RDPermSubject = ds.RDPermissions.Subject
+		}
+		if ds.Me != nil {
+			v.HasMe = true
+			v.PlanName = ds.Me.PlanName
+			v.PlanStatus = ds.Me.PlanStatus
+			v.PlanExpiresAt = ds.Me.PlanExpiresAt
+			v.PlanUpload = ds.Me.PlanUploadBytes
+			v.PlanDownload = ds.Me.PlanDownloadBytes
+			v.PlanTotal = ds.Me.PlanTotalBytes
+			v.AccountExpiresAt = ds.Me.AccountExpiresAt
+			v.RDEntitled = ds.Me.RemoteDesktop
+		}
 	}
 	return v
 }

@@ -43,6 +43,7 @@ type Daemon struct {
 	// update watcher compares it against the panel feed.
 	Version string
 	log     *log.Logger
+	hub     *statusHub
 	nat     atomic.Value // string: cone | symmetric | unknown
 }
 
@@ -89,6 +90,8 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 
 // Run blocks until ctx ends or the panel revokes the device.
 func (d *Daemon) Run(ctx context.Context) error {
+	d.hub = newStatusHub(d.Version)
+	go d.serveStatusSocket(ctx)
 	// Heal a root-owned 0700 bin/ from older builds so the desktop
 	// app (running as the user) can see and manage the kernels.
 	_ = os.Chmod(filepath.Join(d.Dir, "bin"), 0o755)
@@ -415,10 +418,12 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 		}
 		if supported, screen, access := rd.ProbePermissions(); supported && runtime.GOOS != "darwin" {
 			subject, _ := os.Executable()
-			_ = store.WriteRDPermissions(d.Dir, store.RDPermissions{
+			perm := store.RDPermissions{
 				Supported: true, ScreenRecording: screen, Accessibility: access,
 				Subject: subject, UpdatedAt: time.Now().Unix(),
-			})
+			}
+			_ = store.WriteRDPermissions(d.Dir, perm)
+			d.hub.publishRDPermissions(perm)
 			state := fmt.Sprintf("%v/%v", screen, access)
 			if cfg.AllowHost && state != permLogged {
 				permLogged = state
@@ -443,9 +448,9 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 				// log: a 400 here (unattended mode without an
 				// access password) otherwise looks like the
 				// setting took effect while the panel disagrees.
-				_ = store.WriteRDSettingsStatus(d.Dir, store.RDSettingsStatus{
-					Error: err.Error(), UpdatedAt: time.Now().Unix(),
-				})
+				rs := store.RDSettingsStatus{Error: err.Error(), UpdatedAt: time.Now().Unix()}
+				_ = store.WriteRDSettingsStatus(d.Dir, rs)
+				d.hub.publishRDSettings(rs)
 			} else {
 				if failing {
 					d.log.Printf("rd: settings sync recovered (allowHost=%v, consent=%s)", cfg.AllowHost, cfg.ConsentMode)
@@ -453,9 +458,9 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 				failing = false
 				reported = key
 				lastOK = time.Now()
-				_ = store.WriteRDSettingsStatus(d.Dir, store.RDSettingsStatus{
-					UpdatedAt: time.Now().Unix(),
-				})
+				rs := store.RDSettingsStatus{UpdatedAt: time.Now().Unix()}
+				_ = store.WriteRDSettingsStatus(d.Dir, rs)
+				d.hub.publishRDSettings(rs)
 			}
 		}
 		if cfg.AllowHost && !started {
@@ -510,8 +515,10 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 			})
 		}
 		_ = store.WriteRDHostSessions(d.Dir, out)
+		d.hub.publishRDHostSessions(out)
 	}
 	_ = store.WriteRDHostSessions(d.Dir, nil)
+	d.hub.publishRDHostSessions(nil)
 	host := &rd.HostServer{
 		OurPrivateB64: d.State.PrivateKey,
 		OurDeviceID:   d.State.DeviceID,
@@ -696,14 +703,16 @@ func (d *Daemon) syncMe(ctx context.Context) {
 		if err != nil || me == nil {
 			return
 		}
-		_ = store.WriteMeInfo(d.Dir, store.MeInfo{
+		info := store.MeInfo{
 			UserID: me.UserID, Username: me.Username, AccountExpiresAt: me.AccountExpiresAt,
 			PlanName: me.Plan.Name, PlanNext: me.Plan.Next, PlanStatus: me.Plan.Status,
 			PlanUploadBytes: me.Plan.UploadBytes, PlanDownloadBytes: me.Plan.DownloadBytes,
 			PlanTotalBytes: me.Plan.TotalBytes, PlanExpiresAt: me.Plan.ExpiresAt, PlanSpeedNote: me.Plan.SpeedNote,
 			RemoteDesktop: me.Entitlements.RemoteDesktop, RemoteDesktopMaxSessions: me.Entitlements.RemoteDesktopMaxSessions,
 			FetchedAt: time.Now().Unix(),
-		})
+		}
+		_ = store.WriteMeInfo(d.Dir, info)
+		d.hub.publishMe(info)
 	}
 	fetch()
 	for {
@@ -820,6 +829,7 @@ func (d *Daemon) reportProxyStatus(mutate func(*store.ProxyStatus)) {
 	mutate(&st)
 	st.UpdatedAt = time.Now().Unix()
 	_ = store.WriteProxyStatus(d.Dir, st)
+	d.hub.publishProxy(st)
 }
 
 func (d *Daemon) fetchSubscription(ctx context.Context) ([]byte, error) {
@@ -1013,6 +1023,7 @@ func (r *inboundRunner) writeStatus(ages map[string]int64) {
 	}
 	st.HubRTTMillis = r.hubRTT.Load()
 	_ = store.WriteMeshStatus(r.d.Dir, st)
+	r.d.hub.publishMesh(st)
 }
 
 // directTicker drives the C2 state machine: every 5 s it reads
@@ -1168,6 +1179,7 @@ func (d *Daemon) runLANDiscovery(ctx context.Context) {
 			})
 		}
 		_ = store.WriteLANPeers(d.Dir, out)
+		d.hub.publishLANPeers(out)
 		_ = store.WriteLANPins(d.Dir, svc.Pins())
 	}
 	if err := svc.Run(ctx, self, write); err != nil && ctx.Err() == nil {
