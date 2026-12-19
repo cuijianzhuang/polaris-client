@@ -26,6 +26,23 @@ let sawFrame = false;
 // sits on "已同意，正在建立画面…" forever when anything below
 // stalls, with no way to tell page-load from media failure.
 parent.postMessage({rdstate: 'connecting'}, '*');
+// JS errors must reach the shell (and its rd: log), not die in
+// this page: a swallowed error here reads as "viewer no response".
+window.addEventListener('error', (e) => {
+  const msg = '查看器页面错误：' + (e.message || e.type);
+  st.textContent = msg;
+  parent.postMessage({rdstate: 'failed', detail: msg}, '*');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = '查看器页面错误：' + ((e.reason && e.reason.message) || e.reason);
+  st.textContent = msg;
+  parent.postMessage({rdstate: 'failed', detail: msg}, '*');
+});
+if (typeof RTCPeerConnection === 'undefined') {
+  const msg = '当前 WebView 不支持 WebRTC，无法显示远控画面';
+  st.textContent = msg;
+  parent.postMessage({rdstate: 'failed', detail: msg}, '*');
+}
 const pc = new RTCPeerConnection();
 const dc = pc.createDataChannel('input');
 pc.addTransceiver('video', {direction: 'recvonly'});
@@ -88,7 +105,7 @@ video.addEventListener('keydown', (e) => {
       }),
       new Promise((res) => setTimeout(res, 3000)),
     ]);
-    const resp = await fetch('/offer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sdp: pc.localDescription.sdp})});
+    const resp = await fetch('offer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sdp: pc.localDescription.sdp})});
     if (!resp.ok) throw new Error('bridge ' + resp.status);
     const ans = await resp.json();
     await pc.setRemoteDescription({type: 'answer', sdp: ans.sdp});
@@ -109,7 +126,7 @@ const watchdog = setInterval(async () => {
   }
   let hostError = '', packets = -1;
   try {
-    const r = await fetch('/status');
+    const r = await fetch('status');
     if (r.ok) { const j = await r.json(); hostError = j.hostError || ''; packets = j.packets; }
   } catch (e) { /* bridge gone; connection state will say so */ }
   if (hostError) {

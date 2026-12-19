@@ -28,6 +28,12 @@ type callRequest struct {
 }
 
 func (s *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Viewer page + bridge on the shell's own origin: a loopback
+	// http iframe is blocked in WKWebView and never loads.
+	if strings.HasPrefix(r.URL.Path, "/rd-viewer/") || r.URL.Path == "/rd-viewer" {
+		s.svc.ViewerHandler().ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path != "/api/call" {
 		s.next.ServeHTTP(w, r)
 		return
@@ -236,6 +242,10 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 			return nil, err
 		}
 		return svc.OpenRDViewer(sid, did)
+	case "RDViewerLog":
+		msg, _ := arg[string](args, 0)
+		svc.RDViewerLog(msg)
+		return nil, nil
 	case "CloseRDViewer":
 		svc.CloseRDViewer()
 		return nil, nil
