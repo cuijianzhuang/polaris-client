@@ -153,17 +153,55 @@ function renderPending(pend) {
   document.querySelectorAll("[data-rej]").forEach((b) => b.onclick = async () => { await call("RespondPending", b.dataset.rej, false); refresh(); });
 }
 
+let allHosts = [], selHost = null;
 async function refreshHosts() {
   const hosts = A ? await call("RDHosts") : (snap && snap.enrolled ? MOCK_HOSTS : []);
   if (!hosts) return;
+  allHosts = hosts;
   const noEnt = !!(snap && snap.hasMe && !snap.rdEntitled);
   $("rdNoEnt").style.display = noEnt ? "block" : "none";
-  $("hostCards").innerHTML = hosts.map((h) => `
-    <div class="card mod"><div class="top"><span class="ic">▣</span><b>${esc(h.deviceName)}</b><span class="st"><span class="dot${h.online ? " on" : ""}"></span>${h.online ? "在线" : "离线"}</span></div>
-      <p>${esc(h.username)} 的设备</p>
-      <div class="row2"><span>${noEnt ? "套餐未包含远程桌面" : (h.online ? "可发起会话" : "离线不可连接")}</span><button class="btn primary" data-conn="${esc(h.userId)}|${esc(h.deviceId)}|${esc(h.deviceName)}" ${h.online && !noEnt ? "" : "disabled"}>连接</button></div></div>`).join("");
-  document.querySelectorAll("[data-conn]").forEach((b) => b.onclick = () => connect(b.dataset.conn.split("|")));
+  if (snap) {
+    $("selfName").textContent = snap.deviceName || "—";
+    $("selfCode").textContent = snap.deviceId || "—";
+  }
+  paintHosts();
 }
+function paintHosts() {
+  const q = ($("rdSearch").value || "").trim().toLowerCase();
+  const list = allHosts.filter((h) => !q || (h.deviceName || "").toLowerCase().includes(q) || (h.username || "").toLowerCase().includes(q));
+  const on = allHosts.filter((h) => h.online).length;
+  $("rdCount").textContent = "我的设备（" + on + "/" + allHosts.length + " 在线）";
+  $("hostList").innerHTML = list.length ? list.map((h) => `
+    <div class="hostrow${selHost && selHost.deviceId === h.deviceId ? " sel" : ""}" data-host="${esc(h.deviceId)}">
+      <span class="dot${h.online ? " on" : ""}"></span><span class="hic">▣</span>
+      <span class="hmeta"><b>${esc(h.deviceName)}</b><small>${esc(h.username)} 的设备</small></span>
+      <span class="st">${h.online ? "在线" : "离线"}</span>
+    </div>`).join("") : '<div class="empty">没有匹配的设备</div>';
+  document.querySelectorAll("[data-host]").forEach((r) => r.onclick = () => {
+    selHost = allHosts.find((h) => h.deviceId === r.dataset.host) || null;
+    paintHosts(); paintHostDetail();
+  });
+  paintHostDetail();
+}
+function paintHostDetail() {
+  const box = $("hostDetail");
+  const noEnt = !!(snap && snap.hasMe && !snap.rdEntitled);
+  if (!selHost) { box.innerHTML = '<div class="empty">从左侧选择一台设备</div>'; return; }
+  const h = selHost;
+  box.innerHTML = `
+    <div class="dname"><b>${esc(h.deviceName)}</b><span class="tag${h.online ? "" : " gray"}">${h.online ? "在线" : "离线"}</span></div>
+    <div class="kv"><span class="k">所属用户</span><span class="v">${esc(h.username)}</span></div>
+    <div class="kv"><span class="k">设备 ID</span><span class="v code">${esc(h.deviceId)}</span></div>
+    <div class="kv"><span class="k">连接</span><span class="v">${noEnt ? "套餐未包含远程桌面" : (h.online ? "可发起会话" : "离线不可连接")}</span></div>
+    <div style="margin-top:14px"><button class="btn primary wide" id="btnConn" ${h.online && !noEnt ? "" : "disabled"}>远程控制</button></div>`;
+  const b = $("btnConn");
+  if (b) b.onclick = () => connect([h.userId, h.deviceId, h.deviceName]);
+}
+$("rdSearch").addEventListener("input", paintHosts);
+$("btnCopySelf").onclick = async () => {
+  const t = $("selfCode").textContent;
+  if (t && t !== "—") { try { await navigator.clipboard.writeText(t); toast("设备 ID 已复制"); } catch (e) { toast("复制失败"); } }
+};
 
 /* ---------- session ---------- */
 let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true;

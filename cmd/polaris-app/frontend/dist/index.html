@@ -92,12 +92,22 @@
       <div class="phead"><div><h3>远程桌面</h3><div class="sub">经组网隧道 · 面板只做同意与审计</div></div></div>
       <div class="card" id="rdNoEnt" style="display:none">当前套餐未包含远程桌面，暂不可发起或接受会话。升级套餐或联系管理员开通后即可使用。</div>
       <div id="reqList"></div>
-      <div class="grid2" id="hostCards"></div>
-      <div class="gap"></div>
-      <div class="card">
-        <div class="kv"><span class="k">允许本机被控制<small>关闭后任何设备都无法发起对本机的会话</small></span><span class="v"><span class="sw" id="swAllow"></span></span></div>
-        <div class="kv"><span class="k">同意方式</span><span class="v"><span class="seg" id="consentSeg"><button data-m="confirm">每次确认</button><button data-m="password">无人值守密码</button><button data-m="tempcode">临时验证码</button></span></span></div>
+      <div class="card selfcard">
+        <div class="selftop"><b>本设备</b><span class="tag">本机</span><span style="flex:1"></span><span class="selfallow">允许控制本设备</span><span class="sw" id="swAllow"></span></div>
+        <div class="selfgrid">
+          <div><small>设备名称</small><div class="selfname" id="selfName">—</div></div>
+          <div><small>设备 ID</small><div class="selfcode"><span id="selfCode">—</span><button class="btn small" id="btnCopySelf">复制</button></div></div>
+        </div>
+        <div class="kv"><span class="k">同意方式<small>对方发起连接时如何确认</small></span><span class="v"><span class="seg" id="consentSeg"><button data-m="confirm">每次确认</button><button data-m="password">无人值守密码</button><button data-m="tempcode">临时验证码</button></span></span></div>
         <div class="kv"><span class="k">状态</span><span class="v" id="rdStat">—</span></div>
+      </div>
+      <div class="gap"></div>
+      <div class="rdcols">
+        <div class="card rdlist">
+          <div class="listhead"><input class="txt" id="rdSearch" type="text" placeholder="搜索设备"><span class="cnt" id="rdCount"></span></div>
+          <div id="hostList"></div>
+        </div>
+        <div class="card rddetail" id="hostDetail"><div class="empty">从左侧选择一台设备</div></div>
       </div>
     </div>
 
