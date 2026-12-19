@@ -34,9 +34,9 @@ func (d *Daemon) watchUpdateRequests(ctx context.Context) {
 
 func (d *Daemon) performUpdate(ctx context.Context, req store.UpdateRequest) {
 	set := func(state, version, detail string) {
-		_ = store.WriteUpdateStatus(d.Dir, store.UpdateStatus{
-			State: state, Version: version, Detail: detail, At: time.Now().Unix(),
-		})
+		u := store.UpdateStatus{State: state, Version: version, Detail: detail, At: time.Now().Unix()}
+		_ = store.WriteUpdateStatus(d.Dir, u)
+		d.hub.publishUpdate(u)
 	}
 	if d.Version == "" || d.Version == "dev" {
 		set("failed", "", "dev 构建不支持应用内更新")
