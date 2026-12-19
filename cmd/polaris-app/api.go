@@ -249,6 +249,11 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 		id, _ := arg[string](args, 0)
 		svc.RDEnd(id)
 		return nil, nil
+	case "RDHostDisconnect":
+		id, _ := arg[string](args, 0)
+		return nil, svc.RDHostDisconnect(id)
+	case "RDSessionStats":
+		return svc.RDSessionStats(), nil
 	case "CheckUpdate":
 		return svc.CheckUpdate()
 	case "UpdateInfo":

@@ -11,13 +11,14 @@ const MOCK = {
   proxyMode: "tun", proxySet: true, proxyRunning: true, ovpn: false, preferred: "ib1",
   hasMe: true, planName: "专业版", planStatus: "active", planExpiresAt: Math.floor(Date.now() / 1000) + 30 * 86400,
   planUpload: 5368709120, planDownload: 28991029248, planTotal: 214748364800, accountExpiresAt: 0, rdEntitled: true,
+  rdHostSessions: [{ sessionId: "mock-host-1", controllerDeviceId: "1cef4e90", since: Math.floor(Date.now() / 1000) - 754 }],
   mesh: [
     { inboundId: "ib1", tag: "Tokyo", up: true, peers: 3, directPeers: 1, hubRTTMillis: 47, lastHandshakeAt: Math.floor(Date.now() / 1000) - 42 },
     { inboundId: "ib2", tag: "HongKong", up: false, peers: 0, directPeers: 0, hubRTTMillis: 0, lastHandshakeAt: 0 },
   ],
 };
 const MOCK_HOSTS = [
-  { userId: "u1", username: "cui", deviceId: "d1", deviceName: "家中电脑", online: true, lan: true, lanAddr: "192.168.1.20" },
+  { userId: "u1", username: "cui", deviceId: "d1", deviceName: "家中电脑", online: true, lan: true, lanAddr: "192.168.1.20", lastConnectedAt: (Date.now()/1000|0) - 3600 },
   { userId: "u1", username: "cui", deviceId: "d2", deviceName: "MacBook", online: false },
 ];
 let snap = null, settings = null, lastSync = null;
@@ -132,10 +133,39 @@ async function refresh() {
   if (s) { snap = s; render(); }
   const pend = A ? await call("Pending") : (window.__mockPending || []);
   renderPending(pend || []);
+  paintHostBanner();
   paintRDSync();
   paintOVPN();
   paintNodes();
   paintRules();
+}
+
+
+/* being-controlled banner: daemon-published hosted sessions */
+function fmtDur(sec) {
+  sec = Math.max(0, sec | 0);
+  const h = (sec / 3600) | 0, m = ((sec % 3600) / 60) | 0, ss = sec % 60;
+  const mm = String(m).padStart(2, "0"), s2 = String(ss).padStart(2, "0");
+  return h ? h + ":" + mm + ":" + s2 : mm + ":" + s2;
+}
+function paintHostBanner() {
+  const box = $("rdHostBanner");
+  if (!box) return;
+  const list = (snap && snap.rdHostSessions) || [];
+  if (!list.length) { box.innerHTML = ""; return; }
+  const now = (Date.now() / 1000) | 0;
+  box.innerHTML = list.map((h) => `
+    <div class="card" style="border-color:#e67e22;background:rgba(230,126,34,.08);display:flex;align-items:center;gap:10px">
+      <b>正在被控制</b><span>设备 <span class="mono">${esc(h.controllerDeviceId || "未知")}</span></span>
+      <span class="tag gray mono">${fmtDur(now - (h.since || now))}</span>
+      <span style="flex:1"></span>
+      <button class="btn danger small" data-hdisc="${esc(h.sessionId)}">断开</button>
+    </div><div class="gap"></div>`).join("");
+  document.querySelectorAll("[data-hdisc]").forEach((b) => b.onclick = async () => {
+    if (A) { const r = await call("RDHostDisconnect", b.dataset.hdisc); if (r === undefined) return; }
+    toast("已断开对方的控制");
+    setTimeout(refresh, 800);
+  });
 }
 
 let mockGroups = [{ name: "节点选择", type: "Selector", now: "Tokyo-Hy2", members: [
@@ -244,6 +274,13 @@ async function refreshHosts() {
   }
   paintHosts();
 }
+function fmtAgo(unix) {
+  const d = ((Date.now() / 1000) | 0) - unix;
+  if (d < 60) return "刚刚";
+  if (d < 3600) return ((d / 60) | 0) + " 分钟前";
+  if (d < 86400) return ((d / 3600) | 0) + " 小时前";
+  return ((d / 86400) | 0) + " 天前";
+}
 function paintHosts() {
   const q = ($("rdSearch").value || "").trim().toLowerCase();
   const list = allHosts.filter((h) => !q || (h.deviceName || "").toLowerCase().includes(q) || (h.username || "").toLowerCase().includes(q));
@@ -252,7 +289,7 @@ function paintHosts() {
   $("hostList").innerHTML = list.length ? list.map((h) => `
     <div class="hostrow${selHost && selHost.deviceId === h.deviceId ? " sel" : ""}" data-host="${esc(h.deviceId)}">
       <span class="dot${h.online ? " on" : ""}"></span><span class="hic">▣</span>
-      <span class="hmeta"><b>${esc(h.deviceName)}</b><small>${esc(h.username)} 的设备</small></span>
+      <span class="hmeta"><b>${esc(h.deviceName)}</b><small>${esc(h.username)} 的设备${h.lastConnectedAt ? " · 最近连接 " + fmtAgo(h.lastConnectedAt) : ""}</small></span>
       <span class="st">${h.online ? "在线" : "离线"}${h.lan ? ' · <span class="tag">局域网</span>' : ""}</span>
     </div>`).join("") : '<div class="empty">没有匹配的设备</div>';
   document.querySelectorAll("[data-host]").forEach((r) => r.onclick = () => {
@@ -332,6 +369,15 @@ function startSession(id, did, name) {
       return;
     }
     if (st && !viewerOpen) $("sessStat").textContent = "状态：" + st;
+    if (viewerOpen && A) {
+      const stt = await call("RDSessionStats");
+      const el = $("sessStats");
+      if (stt && (stt.rttMs >= 0 || stt.kbps > 0)) {
+        el.style.display = "";
+        el.textContent = (stt.rttMs >= 0 ? stt.rttMs + " ms" : "— ms") + " · " +
+          (stt.kbps >= 1000 ? (stt.kbps / 1000).toFixed(1) + " Mbps" : stt.kbps + " kbps");
+      }
+    }
     if ((st === "accepted" || st === "active") && !viewerOpen && A) {
       viewerOpen = true;
       try {
@@ -356,6 +402,7 @@ $("btnSessEnd").onclick = async () => {
   if (A) await call("CloseRDViewer");
   if (curSession && A) await call("RDEnd", curSession);
   curSession = null; viewerOpen = false;
+  $("sessStats").style.display = "none";
   $("viewerFrame").src = "about:blank";
   $("session").classList.remove("open");
 };
@@ -618,11 +665,13 @@ function paintRDCred() {
       toast("无人值守密码已保存到面板"); loadRD();
     };
   } else if (rdCfg.consentMode === "tempcode") {
-    const exp = rdPanel && rdPanel.tempCodeExpiresAt ? "有效期至 " + new Date(rdPanel.tempCodeExpiresAt).toLocaleTimeString() : "尚未生成";
+    const expAt = rdPanel && rdPanel.tempCodeExpiresAt ? new Date(rdPanel.tempCodeExpiresAt).getTime() : 0;
+    const remain = expAt ? Math.max(0, ((expAt - Date.now()) / 1000) | 0) : 0;
+    const exp = expAt && remain > 0 ? "剩余 " + fmtDur(remain) + "（至 " + new Date(expAt).toLocaleTimeString() + "）" : (expAt ? "已过期，重新生成" : "尚未生成");
     box.innerHTML = `<div class="kv"><span class="k">临时验证码<small>${esc(exp)}</small></span>
       <span class="v" style="display:flex;gap:8px;align-items:center">
       ${rdTempCode ? `<b class="mono" style="font-size:18px;letter-spacing:3px">${esc(rdTempCode)}</b>` : ""}
-      <button class="btn small" id="btnRDTemp">生成新验证码</button></span></div>`;
+      <button class="btn small" id="btnRDTemp">${expAt && remain > 0 ? "刷新验证码" : "生成新验证码"}</button></span></div>`;
     $("btnRDTemp").onclick = async () => {
       if (A) { const code = await call("SetRDTempCode"); if (!code) return; rdTempCode = code; }
       else rdTempCode = String(Math.floor(100000 + Math.random() * 900000));
