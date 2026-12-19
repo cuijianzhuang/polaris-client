@@ -100,11 +100,16 @@ func LocalizeRuleSets(ctx context.Context, raw []byte, dir string, logf func(str
 				}
 			}
 			mu.Lock()
-			jb.m["type"] = "local"
-			jb.m["path"] = jb.file
-			delete(jb.m, "url")
-			delete(jb.m, "http_client")
-			delete(jb.m, "update_interval")
+			// A local rule-set accepts only tag/type/path/format:
+			// rebuild the entry from that whitelist instead of
+			// deleting known remote keys — a surviving remote-only
+			// field (download_detour) makes sing-box refuse the
+			// whole config at decode time.
+			entry := map[string]any{"tag": jb.tag, "type": "local", "path": jb.file}
+			if f, ok := jb.m["format"]; ok {
+				entry["format"] = f
+			}
+			sets[jb.idx] = entry
 			mu.Unlock()
 		}(jb)
 	}
