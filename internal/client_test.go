@@ -75,7 +75,7 @@ func (f *fakePanel) handler() http.Handler {
 	}))
 	mux.HandleFunc("/api/v1/wg-client/peers", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(panel.PeersSnapshot{
-			InboundID: "ib1", Tag: "wg-tokyo", Hub: hub, Self: self, Version: 3, Changed: true,
+			InboundID: "ib1", Tag: "wg-tokyo", Hub: hub, Self: self, Version: "vhash3", Changed: true,
 			Peers: []panel.Peer{
 				{DeviceID: "dev2", Address: "10.12.0.3", PublicKey: mustKey(), Subnets: []string{"192.168.1.0/24"}},
 				{DeviceID: "dev3", Address: "10.12.0.4", PublicKey: mustKey(), Subnets: []string{"192.168.1.0/24", "10.9.0.0/24"}},
@@ -144,8 +144,8 @@ func TestRegisterFlowAndState(t *testing.T) {
 	if err != nil || len(in.Inbounds) != 1 {
 		t.Fatalf("inbounds: %+v err=%v", in, err)
 	}
-	snap, err := authed.Peers(context.Background(), "ib1", 0, 0)
-	if err != nil || snap.Version != 3 || len(snap.Peers) != 2 {
+	snap, err := authed.Peers(context.Background(), "ib1", "", 0)
+	if err != nil || snap.Version != "vhash3" || len(snap.Peers) != 2 {
 		t.Fatalf("peers: %+v err=%v", snap, err)
 	}
 

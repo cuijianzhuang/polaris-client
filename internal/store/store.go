@@ -205,7 +205,16 @@ func WriteMeshStatus(dir string, st MeshStatus) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(MeshStatusPath(dir, st.InboundID), raw, 0o600)
+	p := MeshStatusPath(dir, st.InboundID)
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		return err
+	}
+	// The daemon often runs as root (LaunchDaemon / Windows
+	// service) while the desktop app reads this file as the user:
+	// 0600 root-owned files are unreadable to it, and WriteFile
+	// alone does not relax the mode of an existing file.
+	_ = os.Chmod(p, 0o644)
+	return nil
 }
 
 func ReadMeshStatus(dir, inboundID string) (MeshStatus, bool) {

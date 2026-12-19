@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -170,8 +171,12 @@ type PeersSnapshot struct {
 	Hub         Hub    `json:"hub"`
 	Self        Self   `json:"self"`
 	Peers       []Peer `json:"peers"`
-	Version     int64  `json:"version"`
-	Changed     bool   `json:"changed"`
+	// Version is the panel's opaque snapshot fingerprint (a hash
+	// string), NOT a counter — the panel compares it verbatim with
+	// the since cursor. It was mistyped as int64, which made every
+	// peers sync fail to decode against a real panel.
+	Version string `json:"version"`
+	Changed bool   `json:"changed"`
 }
 
 // Register exchanges a registration code for a device token.
@@ -336,9 +341,9 @@ func (c *Client) ReportEndpoints(ctx context.Context, r EndpointsRequest) error 
 }
 
 // Peers long-polls one inbound's peer snapshot. since is the last seen
-// version (0 = full snapshot); waitSeconds caps the server hold.
-func (c *Client) Peers(ctx context.Context, inboundID string, since int64, waitSeconds int) (*PeersSnapshot, error) {
-	path := fmt.Sprintf("/wg-client/peers?inboundId=%s&since=%d&wait=%d", inboundID, since, waitSeconds)
+// version fingerprint ("" = full snapshot); waitSeconds caps the hold.
+func (c *Client) Peers(ctx context.Context, inboundID string, since string, waitSeconds int) (*PeersSnapshot, error) {
+	path := fmt.Sprintf("/wg-client/peers?inboundId=%s&since=%s&wait=%d", inboundID, url.QueryEscape(since), waitSeconds)
 	var out PeersSnapshot
 	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
