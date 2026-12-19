@@ -1,0 +1,25 @@
+#!/bin/sh
+# Install the LaunchDaemon that keeps the Polaris data-plane daemon
+# running. The desktop app only enrolls and renders state; without
+# the daemon nothing connects (no mesh, no proxy subscription). The
+# daemon shares the console user's state directory — that is where
+# the app writes the enrollment — so the plist is generated per
+# machine from the template with that directory substituted in.
+set -e
+LABEL=com.cuijianzhuang.polaris-client
+TMPL=/usr/local/share/polaris-client/$LABEL.plist.tmpl
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+CONSOLE_USER=$(stat -f %Su /dev/console)
+USER_HOME=$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory | awk '{print $2}')
+STATE_DIR="$USER_HOME/Library/Application Support/PolarisClient"
+mkdir -p "$STATE_DIR"
+chown "$CONSOLE_USER" "$STATE_DIR" || true
+sed "s|__STATE_DIR__|$STATE_DIR|g" "$TMPL" > "$PLIST"
+chown root:wheel "$PLIST"
+chmod 644 "$PLIST"
+touch /var/log/polaris-client.log
+chmod 644 /var/log/polaris-client.log
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+launchctl bootstrap system "$PLIST"
+launchctl kickstart -k "system/$LABEL" || true
+exit 0
