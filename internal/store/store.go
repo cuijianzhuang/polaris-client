@@ -515,9 +515,24 @@ func DeleteOVPNProfile(dir, name string) error {
 	return nil
 }
 
+// ovpnOffMarker in the selection file means "OpenVPN explicitly
+// off" — distinct from no selection, which falls back to the
+// first stored profile.
+const ovpnOffMarker = "-"
+
+// OVPNDisabled reports the explicit-off selection.
+func OVPNDisabled(dir string) bool {
+	raw, err := os.ReadFile(ovpnSelectedPath(dir))
+	return err == nil && strings.TrimSpace(string(raw)) == ovpnOffMarker
+}
+
 // SelectedOVPNProfile resolves the effective profile: the explicit
 // selection when it still exists, else the first stored profile.
+// The explicit-off marker resolves to none.
 func SelectedOVPNProfile(dir string) string {
+	if OVPNDisabled(dir) {
+		return ""
+	}
 	names := ListOVPNProfiles(dir)
 	if len(names) == 0 {
 		return ""
@@ -533,8 +548,12 @@ func SelectedOVPNProfile(dir string) string {
 	return names[0]
 }
 
-// SetSelectedOVPNProfile pins the profile the daemon connects with.
+// SetSelectedOVPNProfile pins the profile the daemon connects with;
+// an empty name selects the explicit-off state.
 func SetSelectedOVPNProfile(dir, name string) error {
+	if name == "" {
+		return os.WriteFile(ovpnSelectedPath(dir), []byte(ovpnOffMarker), 0o644)
+	}
 	for _, n := range ListOVPNProfiles(dir) {
 		if n == name {
 			return os.WriteFile(ovpnSelectedPath(dir), []byte(name), 0o644)
@@ -543,10 +562,34 @@ func SetSelectedOVPNProfile(dir, name string) error {
 	return fmt.Errorf("no such OpenVPN profile %q", name)
 }
 
+// OVPNSources maps stored profile names to the panel inbound they
+// were fetched from, so the mesh page can mark which inbound node
+// is in use. Manually imported profiles have no entry.
+func ReadOVPNSources(dir string) map[string]string {
+	raw, err := os.ReadFile(filepath.Join(dir, "ovpn-sources.json"))
+	if err != nil {
+		return map[string]string{}
+	}
+	out := map[string]string{}
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func WriteOVPNSources(dir string, m map[string]string) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "ovpn-sources.json"), raw, 0o644)
+}
+
 // ActiveOVPNProfilePath is the profile the daemon should run: the
 // selected named profile, or the legacy single file when named
 // profiles have not been migrated yet.
 func ActiveOVPNProfilePath(dir string) (string, bool) {
+	if OVPNDisabled(dir) {
+		return "", false
+	}
 	if sel := SelectedOVPNProfile(dir); sel != "" {
 		return OVPNProfileFile(dir, sel), true
 	}

@@ -91,15 +91,8 @@ function render() {
   $("devRows").innerHTML = (snap.mesh || []).length
     ? snap.mesh.map((m) => `<div class="drow"><span class="ic">▦</span><div><b>${esc(m.tag)}</b><small>${m.up ? "已连接" : "未连接"} · 对端 ${m.peers}</small></div><span class="tag ${m.up ? "green" : "gray"}">${m.up ? "在线" : "离线"}</span><div class="mid"><b>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : "—"}</b><br>握手 ${ago(m.lastHandshakeAt)}</div></div>`).join("")
     : `<div class="drow"><div><b>暂无组网状态</b><small>daemon 未运行或未登录</small></div></div>`;
-  // mesh page
-  $("nodeCards").innerHTML = (snap.mesh || []).map((m) => {
-    const using = snap.preferred === m.inboundId;
-    return `<div class="card mod"><div class="top"><b style="font-size:14.5px">${esc(m.tag)}</b>${using ? '<span class="tag">使用中</span>' : ""}<span class="st"><span class="dot${m.up ? " on" : ""}"></span>${m.up ? "已连接" : "未连接"}</span></div>
-      <p>对端 ${m.peers} · 直连 ${m.directPeers} · 握手 ${ago(m.lastHandshakeAt)}</p>
-      <div class="row2"><span>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : ""}</span>${using ? "<span>已钉住</span>" : `<button class="btn" data-pin="${esc(m.inboundId)}">切换到此节点</button>`}</div></div>`;
-  }).join("");
-  document.querySelectorAll("[data-pin]").forEach((b) => b.onclick = async () => { await call("SetPreferredInbound", b.dataset.pin); refresh(); });
-  $("meshPrefInfo").textContent = snap.preferred ? "已钉住节点（在上方卡片切换）" : "自动（第一个可用节点）";
+  // mesh page (panel node list cached; live status overlaid here)
+  renderMesh(snap);
   // proxy page
   document.querySelectorAll("#proxySeg button").forEach((b) => b.classList.toggle("on", b.dataset.m === snap.proxyMode));
   $("proxyModeNow").textContent = pm;
@@ -401,6 +394,7 @@ document.querySelectorAll("#nav a").forEach((a) => a.onclick = () => {
   document.querySelectorAll("#nav a").forEach((x) => x.classList.toggle("on", x === a));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "view-" + a.dataset.view));
   if (a.dataset.view === "rd") refreshHosts();
+  if (a.dataset.view === "mesh") fetchMeshNodes();
 });
 $("userCard").onclick = (e) => { e.stopPropagation(); $("userMenu").classList.toggle("open");   if (a.dataset.view === "settings") paintUpdateInfo();
 };
@@ -465,6 +459,80 @@ function wireSeg(id, get, set) {
   document.querySelectorAll("#" + id + " button").forEach((b) => b.onclick = async () => { await set(b.dataset.m); paint(); });
   paint();
   return paint;
+}
+
+/* mesh node picker: WG + OpenVPN inbound nodes, freely selectable */
+let meshNodes = null;
+async function fetchMeshNodes() {
+  if (!A) {
+    meshNodes = {
+      wg: [
+        { inboundId: "ib1", tag: "Tokyo", host: "jp.example.com", port: 51820, pinned: true, up: true, peers: 3, directPeers: 1, hubRTTMillis: 47, lastHandshakeAt: Math.floor(Date.now() / 1000) - 42 },
+        { inboundId: "ib2", tag: "HongKong", host: "hk.example.com", port: 51820, pinned: false, up: false, peers: 0, directPeers: 0, hubRTTMillis: 0, lastHandshakeAt: 0 },
+      ],
+      ovpn: [
+        { inboundId: "io1", tag: "ovpn-jp", nodeName: "Tokyo", host: "jp.example.com", port: 1194, transport: "udp", certpass: false, totpRequired: false, selected: false },
+        { inboundId: "io2", tag: "ovpn-us", nodeName: "LosAngeles", host: "us.example.com", port: 1194, transport: "tcp", certpass: true, totpRequired: false, selected: true },
+      ],
+    };
+    if (snap) renderMesh(snap);
+    return;
+  }
+  const r = await call("MeshNodes");
+  if (r && !r.error) meshNodes = r;
+  if (snap) renderMesh(snap);
+}
+function renderMesh(snap) {
+  const box = $("nodeCards");
+  if (!box) return;
+  const live = {};
+  (snap.mesh || []).forEach((m) => { live[m.inboundId] = m; });
+  let wgCards, ovpnCards = "", prefText;
+  if (meshNodes) {
+    wgCards = (meshNodes.wg || []).map((n) => {
+      const m = live[n.inboundId] || n;
+      const using = snap.preferred ? snap.preferred === n.inboundId : n.pinned;
+      return `<div class="card mod"><div class="top"><b style="font-size:14.5px">${esc(n.tag)}</b><span class="tag gray">WireGuard</span>${using ? '<span class="tag">使用中</span>' : ""}<span class="st"><span class="dot${m.up ? " on" : ""}"></span>${m.up ? "已连接" : "未连接"}</span></div>
+        <p>${esc(n.host)}:${n.port} · 对端 ${m.peers || 0} · 直连 ${m.directPeers || 0} · 握手 ${ago(m.lastHandshakeAt)}</p>
+        <div class="row2"><span>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : ""}</span>${using ? "<span>已钉住</span>" : `<button class="btn" data-pin="${esc(n.inboundId)}">切换到此节点</button>`}</div></div>`;
+    }).join("");
+    ovpnCards = (meshNodes.ovpn || []).map((n) => {
+      const notes = [n.transport.toUpperCase(), n.certpass ? "证书+密码" : "证书", n.totpRequired ? "需 TOTP" : ""].filter(Boolean).join(" · ");
+      return `<div class="card mod"><div class="top"><b style="font-size:14.5px">${esc(n.tag)}</b><span class="tag gray">OpenVPN</span>${n.selected ? '<span class="tag">使用中</span>' : ""}</div>
+        <p>${esc(n.nodeName)} · ${esc(n.host)}:${n.port} · ${notes}</p>
+        <div class="row2"><span></span>${n.selected
+          ? `<button class="btn" data-ovpn-off="1">停用</button>`
+          : `<button class="btn" data-ovpn="${esc(n.inboundId)}">切换到此节点</button>`}</div></div>`;
+    }).join("");
+    const wgUsing = (meshNodes.wg || []).find((n) => snap.preferred ? snap.preferred === n.inboundId : n.pinned);
+    const ovUsing = (meshNodes.ovpn || []).find((n) => n.selected);
+    prefText = "WireGuard " + (wgUsing ? wgUsing.tag : "自动") + " · OpenVPN " + (ovUsing ? ovUsing.tag : "未启用");
+  } else {
+    wgCards = (snap.mesh || []).map((m) => {
+      const using = snap.preferred === m.inboundId;
+      return `<div class="card mod"><div class="top"><b style="font-size:14.5px">${esc(m.tag)}</b><span class="tag gray">WireGuard</span>${using ? '<span class="tag">使用中</span>' : ""}<span class="st"><span class="dot${m.up ? " on" : ""}"></span>${m.up ? "已连接" : "未连接"}</span></div>
+        <p>对端 ${m.peers} · 直连 ${m.directPeers} · 握手 ${ago(m.lastHandshakeAt)}</p>
+        <div class="row2"><span>${m.hubRTTMillis ? m.hubRTTMillis + " ms" : ""}</span>${using ? "<span>已钉住</span>" : `<button class="btn" data-pin="${esc(m.inboundId)}">切换到此节点</button>`}</div></div>`;
+    }).join("");
+    prefText = snap.preferred ? "已钉住节点（在上方卡片切换）" : "自动（第一个可用节点）";
+  }
+  box.innerHTML = wgCards + ovpnCards;
+  $("meshPrefInfo").textContent = prefText;
+  document.querySelectorAll("[data-pin]").forEach((b) => b.onclick = async () => { await call("SetPreferredInbound", b.dataset.pin); fetchMeshNodes(); refresh(); });
+  document.querySelectorAll("[data-ovpn]").forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = "获取配置中…";
+    const r = A ? await call("SelectOVPNNode", b.dataset.ovpn) : null;
+    if (A && r === undefined) { fetchMeshNodes(); return; }
+    if (!A && meshNodes) meshNodes.ovpn.forEach((n) => { n.selected = n.inboundId === b.dataset.ovpn; });
+    toast("已切换 OpenVPN 节点，daemon 正在重连");
+    fetchMeshNodes(); refresh();
+  });
+  document.querySelectorAll("[data-ovpn-off]").forEach((b) => b.onclick = async () => {
+    if (A) await call("SelectOVPNNode", "");
+    if (!A && meshNodes) meshNodes.ovpn.forEach((n) => { n.selected = false; });
+    toast("OpenVPN 已停用");
+    fetchMeshNodes(); refresh();
+  });
 }
 
 /* RD settings */
@@ -671,4 +739,6 @@ $("btnDoUpdate").onclick = async () => {
   await refreshHosts();
   setInterval(refresh, 3000);
   setInterval(refreshHosts, 15000);
+  fetchMeshNodes();
+  setInterval(fetchMeshNodes, 30000);
 })();
