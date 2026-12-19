@@ -22,4 +22,24 @@ chmod 644 /var/log/polaris-client.log
 launchctl bootout "system/$LABEL" 2>/dev/null || true
 launchctl bootstrap system "$PLIST"
 launchctl kickstart -k "system/$LABEL" || true
+
+# Per-user host agent for remote-desktop capture/injection: it must
+# run in the console user's GUI session (the root daemon has no
+# WindowServer connection and cannot capture). Install its
+# LaunchAgent and start it in the gui domain when a user is logged
+# in; launchd also starts it at every login. The daemon self-heals
+# this on upgrade paths that never re-run postinstall.
+AGENT_LABEL=com.cuijianzhuang.polaris-client.rd-agent
+AGENT_TMPL=/usr/local/share/polaris-client/$AGENT_LABEL.plist.tmpl
+AGENT_PLIST=/Library/LaunchAgents/$AGENT_LABEL.plist
+mkdir -p /Library/LaunchAgents
+sed "s|__STATE_DIR__|$STATE_DIR|g" "$AGENT_TMPL" > "$AGENT_PLIST"
+chown root:wheel "$AGENT_PLIST"
+chmod 644 "$AGENT_PLIST"
+CONSOLE_UID=$(id -u "$CONSOLE_USER" 2>/dev/null || echo "")
+if [ -n "$CONSOLE_UID" ] && [ "$CONSOLE_UID" != "0" ]; then
+  launchctl bootout "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$CONSOLE_UID" "$AGENT_PLIST" || true
+  launchctl kickstart -k "gui/$CONSOLE_UID/$AGENT_LABEL" || true
+fi
 exit 0

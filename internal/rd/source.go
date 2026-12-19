@@ -87,15 +87,16 @@ func pickEncoder(encoders string) string {
 func encoderArgs(enc string) []string {
 	switch enc {
 	case "h264_nvenc":
-		return []string{"-preset", "p1", "-tune", "ll"}
+		return []string{"-preset", "p1", "-tune", "ll", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
 	case "h264_qsv":
-		return []string{"-preset", "veryfast"}
+		return []string{"-preset", "veryfast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
 	case "h264_amf":
-		return []string{"-usage", "ultralowlatency"}
+		return []string{"-usage", "ultralowlatency", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
 	case "h264_videotoolbox":
 		// libx264's -preset/-tune are not videotoolbox options;
-		// realtime is its low-latency switch.
-		return []string{"-realtime", "1"}
+		// realtime is its low-latency switch. Without -b:v it
+		// picks a very low default rate.
+		return []string{"-realtime", "1", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "12M"}
 	case "libx264":
 		return []string{"-preset", "ultrafast", "-tune", "zerolatency"}
 	default:
@@ -121,8 +122,12 @@ func (s *FFmpegSource) inputArgs(ctx context.Context, bin string) ([]string, err
 		cancel()
 		idx, err := parseAVFoundationScreen(string(out))
 		if err != nil {
-			return nil, err
+			// Keep the device list: "no capture screen" alone
+			// cannot distinguish no-permission (empty list),
+			// camera-only, or an ffmpeg without avfoundation.
+			return nil, fmt.Errorf("%w; avfoundation devices: %s", err, tailLines(string(out), 6))
 		}
+		s.logf("rd: avfoundation capture screen index %d", idx)
 		return []string{"-f", "avfoundation", "-framerate", "30", "-capture_cursor", "1", "-i", fmt.Sprintf("%d:none", idx)}, nil
 	}
 	return nil, fmt.Errorf("no screen capture on %s", runtime.GOOS)
@@ -180,8 +185,16 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	args = append(args, "-an", "-vf", "scale=w='min(1920,iw)':h=-2", "-c:v", enc)
 	args = append(args, encoderArgs(enc)...)
 	args = append(args, "-pix_fmt", "yuv420p", "-g", "30", "-bf", "0", "-f", "h264", "pipe:1")
-	s.logf("rd: screen capture via ffmpeg (%s)", enc)
-	cmd := exec.CommandContext(ctx, bin, args...)
+	s.logf("rd: screen capture via ffmpeg (%s): %s %s", enc, bin, strings.Join(args, " "))
+	// First-frame watchdog: avfoundation without the Screen
+	// Recording grant (or outside the GUI session) can leave
+	// ffmpeg running forever producing nothing — no error, no
+	// frames, a black viewer with only the generic hint. Kill
+	// it so the failure returns (with stderr) and reaches the
+	// controller as a concrete reason.
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	cmd := exec.CommandContext(runCtx, bin, args...)
 	// Keep ffmpeg's stderr tail: without it a permission or
 	// device failure reads as a bare "exit status 1" in the log
 	// and the controller just sees black.
@@ -196,10 +209,27 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 	}
 	sp := &h264Splitter{}
 	buf := make([]byte, 32*1024)
+	frames := 0
+	firstFrame := make(chan struct{})
+	var firstOnce sync.Once
+	go func() {
+		select {
+		case <-firstFrame:
+		case <-time.After(10 * time.Second):
+			s.logf("rd: ffmpeg produced no frame in 10s; killing it (screen-recording permission / GUI session?)")
+			stopRun()
+		case <-ctx.Done():
+		}
+	}()
 	for {
 		n, rerr := stdout.Read(buf)
 		if n > 0 {
 			for _, au := range sp.Feed(buf[:n]) {
+				if frames == 0 {
+					s.logf("rd: first capture frame (%d bytes)", len(au))
+					firstOnce.Do(func() { close(firstFrame) })
+				}
+				frames++
 				emit(au)
 			}
 		}
@@ -215,6 +245,16 @@ func (s *FFmpegSource) Start(ctx context.Context, emit func(au []byte)) error {
 		return nil // stopped on purpose
 	}
 	tail := strings.TrimSpace(stderr.String())
+	if frames == 0 {
+		hint := "ffmpeg 未产生任何画面帧"
+		if runtime.GOOS == "darwin" {
+			hint += "（多为缺屏幕录制权限，或抓屏进程不在用户 GUI 会话）"
+		}
+		if tail != "" {
+			return fmt.Errorf("%s: %s", hint, tail)
+		}
+		return fmt.Errorf("%s", hint)
+	}
 	if werr != nil {
 		if tail != "" {
 			return fmt.Errorf("ffmpeg capture: %w: %s", werr, tail)
@@ -256,4 +296,22 @@ func (s *FFmpegSource) logf(format string, args ...any) {
 	if s.Logf != nil {
 		s.Logf(format, args...)
 	}
+}
+
+// tailLines keeps the last n non-empty lines, joined for an
+// error message.
+func tailLines(s string, n int) string {
+	var lines []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	if len(lines) == 0 {
+		return "(empty)"
+	}
+	return strings.Join(lines, " | ")
 }

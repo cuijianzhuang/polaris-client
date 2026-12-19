@@ -146,6 +146,7 @@ jobs:
           tar -xzf appart/*.tar.gz -C root/Applications
           mkdir -p root/usr/local/share/polaris-client scripts
           cp packaging/macos/com.cuijianzhuang.polaris-client.plist.tmpl root/usr/local/share/polaris-client/
+          cp packaging/macos/com.cuijianzhuang.polaris-client.rd-agent.plist.tmpl root/usr/local/share/polaris-client/
           cp packaging/macos/postinstall scripts/postinstall
           chmod 755 scripts/postinstall
           pkgbuild --root root --scripts scripts --identifier com.cuijianzhuang.polaris-client \

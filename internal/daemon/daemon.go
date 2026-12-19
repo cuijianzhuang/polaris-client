@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -395,13 +396,24 @@ func (d *Daemon) runRDHost(ctx context.Context) {
 	var lastOK time.Time
 	failing := false
 	permLogged := ""
+	var agentEnsured time.Time
 	for ctx.Err() == nil {
 		cfg, ok := rd.LoadConfig(d.Dir)
-		// Probe TCC grants in this (daemon) process — it is the
-		// capture/injection subject on macOS — and publish for
-		// the app's permission guidance. Refreshes every cycle,
-		// so granting in System Settings shows up within ~15 s.
-		if supported, screen, access := rd.ProbePermissions(); supported {
+		// macOS: capture/injection live in the user-session
+		// host agent (the root daemon has no WindowServer
+		// connection), and the agent probes/publishes its own
+		// TCC grants. Probing here would report the root
+		// daemon's (meaningless) grants and overwrite the
+		// agent's. Keep the agent installed+running instead —
+		// this also migrates in-app-updated installs, which
+		// never re-run the pkg postinstall.
+		if runtime.GOOS == "darwin" && cfg.AllowHost && time.Since(agentEnsured) > time.Minute {
+			agentEnsured = time.Now()
+			if err := rd.EnsureLaunchAgent(d.Dir, d.log.Printf); err != nil {
+				d.log.Printf("rd: host agent ensure: %v", err)
+			}
+		}
+		if supported, screen, access := rd.ProbePermissions(); supported && runtime.GOOS != "darwin" {
 			subject, _ := os.Executable()
 			_ = store.WriteRDPermissions(d.Dir, store.RDPermissions{
 				Supported: true, ScreenRecording: screen, Accessibility: access,
@@ -488,7 +500,13 @@ func (d *Daemon) rdHostLoop(ctx context.Context, cfgFn func() rd.Config) {
 		OurDeviceID:   d.State.DeviceID,
 		Injector:      rd.NewInjector(d.log.Printf),
 		Source:        rd.NewScreenSource(d.Dir, d.log.Printf),
-		Logf:          d.log.Printf,
+		NewHost: func() (rd.VideoSource, rd.Injector) {
+			if runtime.GOOS == "darwin" {
+				return rd.NewAgentHost(d.Dir, d.log.Printf)
+			}
+			return rd.NewScreenSource(d.Dir, d.log.Printf), rd.NewInjector(d.log.Printf)
+		},
+		Logf: d.log.Printf,
 		LookupPeer: func(sessionID string) (string, string, bool) {
 			a, ok := accepted[sessionID]
 			if !ok {
