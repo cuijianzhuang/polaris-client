@@ -402,13 +402,16 @@ document.querySelectorAll("#nav a").forEach((a) => a.onclick = () => {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "view-" + a.dataset.view));
   if (a.dataset.view === "rd") refreshHosts();
 });
-$("userCard").onclick = (e) => { e.stopPropagation(); $("userMenu").classList.toggle("open"); };
+$("userCard").onclick = (e) => { e.stopPropagation(); $("userMenu").classList.toggle("open");   if (a.dataset.view === "settings") paintUpdateInfo();
+};
 document.addEventListener("click", (e) => { if (!$("userMenu").contains(e.target)) $("userMenu").classList.remove("open"); });
 $("umPanel").onclick = async () => { if (A) await call("OpenPanel"); else toast("浏览器打开面板（演示）"); };
 $("umSync").onclick = async () => { await refresh(); await refreshHosts(); toast("已同步"); };
 $("umUpdate").onclick = async () => {
   const v = A ? await call("CheckUpdate") : "已是最新版本";
   toast(v);
+  paintUpdateInfo();
+  setInterval(() => { if (!settings || settings.autoCheckUpdate) paintUpdateInfo(); }, 5 * 60 * 1000);
 };
 // In-app confirm: the native confirm() never shows inside the
 // WebView, which silently dead-ended every guarded action (logout
@@ -634,7 +637,7 @@ async function paintUpdateInfo() {
   if (!A) return;
   const info = await call("UpdateInfo");
   if (!info) return;
-  $("updLatest").textContent = info.available ? ("有新版本 " + info.latest) : (info.latest ? "已是最新（" + info.latest + "）" : "—");
+  $("updLatest").textContent = info.available ? ("有新版本 " + info.latest) : "已是最新";
   $("btnDoUpdate").style.display = info.available ? "" : "none";
 }
 $("btnDoUpdate").onclick = async () => {
