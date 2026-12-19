@@ -104,6 +104,7 @@ func New(dir string, st *store.State, logger *log.Logger) *Daemon {
 func (d *Daemon) Run(ctx context.Context) error {
 	d.hub = newStatusHub(d.Version)
 	d.initCommandToken()
+	go ensureFirewallRules(d.log.Printf)
 	go d.serveStatusSocket(ctx)
 	// Heal a root-owned 0700 bin/ from older builds so the desktop
 	// app (running as the user) can see and manage the kernels.
