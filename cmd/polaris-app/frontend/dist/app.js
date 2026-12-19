@@ -278,9 +278,10 @@ function paintHostDetail() {
     <div class="kv"><span class="k">设备 ID</span><span class="v code">${esc(h.deviceId)}</span></div>
     ${h.lan ? `<div class="kv"><span class="k">局域网地址</span><span class="v code">${esc(h.lanAddr || "")}</span></div>` : ""}
     <div class="kv"><span class="k">连接</span><span class="v">${noEnt ? "套餐未包含远程桌面" : (h.online ? "可发起会话" : "离线不可连接")}</span></div>
+    <div class="kv"><span class="k">访问凭据<small>对方设为无人值守密码/临时验证码时填</small></span><span class="v"><input id="rdCredDetail" class="txt" type="password" placeholder="可选" autocomplete="off" spellcheck="false" style="width:170px"></span></div>
     <div style="margin-top:14px"><button class="btn primary wide" id="btnConn" ${h.online && !noEnt ? "" : "disabled"}>远程控制</button></div>`;
   const b = $("btnConn");
-  if (b) b.onclick = () => connect([h.userId, h.deviceId, h.deviceName]);
+  if (b) b.onclick = () => connect([h.userId, h.deviceId, h.deviceName], ($("rdCredDetail").value || "").trim());
 }
 $("rdSearch").addEventListener("input", paintHosts);
 async function connectByID() {
@@ -293,12 +294,12 @@ async function connectByID() {
     // Not in the local list: it may be another user's device —
     // the panel resolves the owner from the ID alone.
     if (!A) { toast("未找到该设备（不在你的设备列表里）"); return; }
-    const id = await call("RDConnectByID", code);
+    const id = await call("RDConnectByID", code, ($("rdCredInput").value || "").trim());
     if (id) startSession(id, code, "设备 " + code);
     return;
   }
   if (h.online === false) { toast("该设备当前离线"); return; }
-  connect([h.userId, h.deviceId, h.name || h.username || h.deviceId]);
+  connect([h.userId, h.deviceId, h.name || h.username || h.deviceId], ($("rdCredInput").value || "").trim());
 }
 $("btnConnByID").onclick = connectByID;
 $("rdCodeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") connectByID(); });
@@ -310,8 +311,8 @@ $("btnCopySelf").onclick = async () => {
 /* ---------- session ---------- */
 let curSession = null, sessTimer = null, viewerOpen = false, mouseOn = true;
 function viewerPost(msg) { const f = $("viewerFrame"); if (f && f.contentWindow) f.contentWindow.postMessage(msg, "*"); }
-async function connect([uid, did, name]) {
-  const id = A ? await call("RDConnect", uid, did) : "mock-session";
+async function connect([uid, did, name], cred) {
+  const id = A ? await call("RDConnect", uid, did, cred || "") : "mock-session";
   if (!id) return;
   startSession(id, did, name);
 }

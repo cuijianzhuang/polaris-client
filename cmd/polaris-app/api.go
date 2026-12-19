@@ -201,10 +201,12 @@ func (s *apiServer) dispatch(method string, args []json.RawMessage) (any, error)
 	case "RDConnect":
 		u, _ := arg[string](args, 0)
 		d, _ := arg[string](args, 1)
-		return svc.RDConnect(u, d)
+		cred, _ := arg[string](args, 2)
+		return svc.RDConnect(u, d, cred)
 	case "RDConnectByID":
 		d, _ := arg[string](args, 0)
-		return svc.RDConnectByID(d)
+		cred, _ := arg[string](args, 1)
+		return svc.RDConnectByID(d, cred)
 	case "OpenRDViewer":
 		sid, err := arg[string](args, 0)
 		did, err2 := arg[string](args, 1)
