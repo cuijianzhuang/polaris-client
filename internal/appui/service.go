@@ -450,10 +450,12 @@ func (s *Service) CheckUpdate() (string, error) {
 		return "", err
 	}
 	if feed == nil || feed.Version == "" {
-		return "", nil
+		// 204 from the panel: distribution is off or was never
+		// synced. Saying "up to date" here would be a lie.
+		return "面板未开启客户端分发，检查不了更新（管理端：设置 → 客户端分发，开启并同步一次）", nil
 	}
 	if selfupdate.Available(s.Version, feed) != nil {
-		return feed.Version, nil
+		return "有新版本 " + feed.Version + "（用安装包或面板分发更新）", nil
 	}
-	return "", nil
+	return "已是最新版本", nil
 }

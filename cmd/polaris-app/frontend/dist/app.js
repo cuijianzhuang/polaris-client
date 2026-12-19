@@ -200,11 +200,22 @@ document.addEventListener("click", (e) => { if (!$("userMenu").contains(e.target
 $("umPanel").onclick = async () => { if (A) await call("OpenPanel"); else toast("浏览器打开面板（演示）"); };
 $("umSync").onclick = async () => { await refresh(); await refreshHosts(); toast("已同步"); };
 $("umUpdate").onclick = async () => {
-  const v = A ? await call("CheckUpdate") : "";
-  toast(v ? "有新版本 " + v + "（用安装包或面板分发更新）" : "已是最新版本");
+  const v = A ? await call("CheckUpdate") : "已是最新版本";
+  toast(v);
 };
+// In-app confirm: the native confirm() never shows inside the
+// WebView, which silently dead-ended every guarded action (logout
+// above all). This modal is promise-based like the portal's.
+function appConfirm(msg) {
+  return new Promise((res) => {
+    $("confirmMsg").textContent = msg;
+    $("confirmWrap").style.display = "flex";
+    $("confirmYes").onclick = () => { $("confirmWrap").style.display = "none"; res(true); };
+    $("confirmNo").onclick = () => { $("confirmWrap").style.display = "none"; res(false); };
+  });
+}
 $("umLogout").onclick = async () => {
-  if (!confirm("退出登录并吊销本机设备令牌？")) return;
+  if (!(await appConfirm("退出登录并吊销本机设备令牌？"))) return;
   await call("Logout"); refresh();
 };
 $("btnSuspend").onclick = async () => { await call("SetSuspended", !(snap && snap.suspended)); if (!A && snap) snap.suspended = !snap.suspended; refresh(); };
