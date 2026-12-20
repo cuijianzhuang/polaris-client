@@ -124,7 +124,7 @@ Polaris 的官方统一桌面客户端（设计：Polaris 仓 `docs/design/polar
   初始化/运行失败自动回退 gdigrab，同一会话内完成。
   设计与分期见 docs/native-capture.md（P2 macOS
   ScreenCaptureKit、P3 进程内硬编未开工）。
-- **安全桌面提示**：Windows 被控进入 UAC/登录等安全
+- **安全桌面提示**（由用户会话 agent 探测上报，daemon 在 session 0 探不到）：Windows 被控进入 UAC/登录等安全
   桌面时抓屏为黑，被控端检测输入桌面名称并通知主控
   「画面暂停，操作完成后自动恢复」，回到默认桌面自动
   清除提示；远控页亦有静态说明。

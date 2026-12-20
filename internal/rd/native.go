@@ -25,6 +25,8 @@ type rawCapture interface {
 	Close()
 }
 
+func (s *NativeSource) SecureDesktop() bool { return SecureDesktopActive() }
+
 type NativeSource struct {
 	Dir  string
 	Logf func(format string, args ...any)

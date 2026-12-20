@@ -534,7 +534,10 @@ func (h *HostServer) handle(ctx context.Context, conn net.Conn) {
 					return
 				case <-time.After(2 * time.Second):
 				}
-				now := SecureDesktopActive()
+				now := false
+				if sd, ok := dc2.(interface{ SecureDesktop() bool }); ok && dc2 != nil {
+					now = sd.SecureDesktop()
+				}
 				if now == active {
 					continue
 				}

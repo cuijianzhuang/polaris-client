@@ -252,6 +252,33 @@ func serveAgentConn(ctx context.Context, conn net.Conn, token string, opts Agent
 		_ = writeAgentFrame(conn, 'V', au)
 		wmu.Unlock()
 	}
+	// Secure-desktop state is only observable inside the user
+	// session: the daemon (SYSTEM, session 0) cannot open the
+	// input desktop at all, which read as "always secure".
+	go func() {
+		active := SecureDesktopActive()
+		send := func() {
+			v := "0"
+			if active {
+				v = "1"
+			}
+			wmu.Lock()
+			_ = writeAgentFrame(conn, 'S', []byte(v))
+			wmu.Unlock()
+		}
+		send()
+		for {
+			select {
+			case <-sessCtx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			if now := SecureDesktopActive(); now != active {
+				active = now
+				send()
+			}
+		}
+	}()
 	if src == nil {
 		wmu.Lock()
 		_ = writeAgentFrame(conn, 'E', []byte("本机没有可用的抓屏源"))
@@ -307,6 +334,7 @@ type agentHost struct {
 	conn        net.Conn
 	pendingTier string
 	displays    []Display
+	secureDesk  bool
 	wmu         sync.Mutex
 }
 
@@ -333,6 +361,14 @@ func (h *agentHost) SetQuality(tier string) {
 	h.wmu.Lock()
 	_ = writeAgentFrame(conn, 'Q', []byte(tier))
 	h.wmu.Unlock()
+}
+
+// SecureDesktop reports the agent's latest secure-desktop state
+// ('S' frames); false until the agent says otherwise.
+func (h *agentHost) SecureDesktop() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.secureDesk
 }
 
 func (h *agentHost) Displays() []Display {
@@ -434,6 +470,10 @@ func (h *agentHost) Start(ctx context.Context, emit func(au []byte)) error {
 				h.displays = list
 				h.mu.Unlock()
 			}
+		case 'S':
+			h.mu.Lock()
+			h.secureDesk = string(payload) == "1"
+			h.mu.Unlock()
 		case 'V':
 			frames++
 			emit(payload)

@@ -225,6 +225,10 @@ func parseAVFoundationScreen(out string) (int, error) {
 // restart ffmpeg with new parameters (brief pause, fresh IDR);
 // that is the only lever an external encoder offers, so the
 // auto-adapter moves slowly (see transport.go).
+// SecureDesktop: in-process capture runs in the session that can
+// observe the input desktop directly.
+func (s *FFmpegSource) SecureDesktop() bool { return SecureDesktopActive() }
+
 type FFmpegSource struct {
 	Dir  string
 	Logf func(format string, args ...any)
